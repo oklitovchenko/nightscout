@@ -19,7 +19,9 @@ case "$name" in
   ip) echo '169.254.169.254 dev eth0 src 172.31.32.191' ;;
   aws)
     echo '{"API_SECRET":"fixture-secret-1234","MONGO_IMAGE":"mongo:8.0",
-      "NIGHTSCOUT_ACCESS":{"roles":[],"subjects":[]}}'
+      "NIGHTSCOUT_ACCESS":{"roles":[],"subjects":[]},
+      "DBSIZE_IN_MIB":"true","DBSIZE_MAX":"1024",
+      "DBSIZE_WARN_PERCENTAGE":"75","DBSIZE_URGENT_PERCENTAGE":"90"}'
     ;;
   ln) exec "$REAL_LN" "$@" ;;
   mv)
@@ -102,6 +104,10 @@ for previous in no yes; do
         [ "$status" = 0 ]
         [ "$(cat current/image)" = new-image ]
         [ "$(cat running-image)" = new-image ]
+        for setting in DBSIZE_IN_MIB=true DBSIZE_MAX=1024 \
+          DBSIZE_WARN_PERCENTAGE=75 DBSIZE_URGENT_PERCENTAGE=90; do
+          grep -qx "$setting" current/nightscout.env
+        done
         [ ! -d legacy ]
         test -f current/mirror-sensor-change.js
         grep -F "$work/current/mirror-sensor-change.sh" \
