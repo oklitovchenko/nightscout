@@ -18,6 +18,11 @@ The workflow includes it in the versioned settings passed through SSM.
 It is used when creating MongoDB; changing it does not upgrade an existing
 MongoDB container.
 
+The runtime options also accept `DBSIZE_IN_MIB`, `DBSIZE_MAX`,
+`DBSIZE_WARN_PERCENTAGE`, and `DBSIZE_URGENT_PERCENTAGE` as strings.
+They control the logical database-size display and warning thresholds;
+they do not allocate disk space, impose a quota, or delete records.
+
 The release includes the Nightguard sensor-event adapter. Connect records
 LibreLinkUp activation as `Sensor Start`; the original Nightguard client
 reads `Sensor Change`. After a successful deployment, a systemd timer runs
