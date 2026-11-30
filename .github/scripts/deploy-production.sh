@@ -50,7 +50,8 @@ if ! settings=$(printf '%s\n%s\n' "$RUNTIME_CONFIG" "$RUNTIME_SECRET" |
            "ENABLE", "TIME_FORMAT", "DISPLAY_UNITS", "DEVICESTATUS_ADVANCED",
            "CONNECT_SOURCE", "CONNECT_LINK_UP_REGION",
            "CONNECT_LINK_UP_SENSOR_INFO", "CONNECT_LINK_UP_INTERVAL",
-           "BRIDGE_SERVER"
+           "BRIDGE_SERVER", "DBSIZE_IN_MIB", "DBSIZE_MAX",
+           "DBSIZE_WARN_PERCENTAGE", "DBSIZE_URGENT_PERCENTAGE"
          ]))
          and ($secret.API_SECRET | strings | length >= 12)
          and ($config.CONNECT_SOURCE != "linkup"

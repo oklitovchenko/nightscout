@@ -22,7 +22,9 @@ printf '%s' "$settings" | jq -er --arg mongo "$2" --arg port "$3" '
   | if (.API_SECRET | type == "string" and length >= 12) then .
     else error("Server API_SECRET must be at least 12 characters") end
   | selected([
-      "DISPLAY_UNITS", "TIME_FORMAT", "DEVICESTATUS_ADVANCED", "ENABLE"
+      "DISPLAY_UNITS", "TIME_FORMAT", "DEVICESTATUS_ADVANCED", "ENABLE",
+      "DBSIZE_IN_MIB", "DBSIZE_MAX", "DBSIZE_WARN_PERCENTAGE",
+      "DBSIZE_URGENT_PERCENTAGE"
     ])
     + {
         API_SECRET: $settings.API_SECRET,
