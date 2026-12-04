@@ -113,11 +113,11 @@ describe('smooth glucose lines', function () {
     assert.equal(d3.select(marker).datum().type, 'mbg');
     client.chart.theBrush.call(client.chart.brush.move, [100, 300]);
     assert.equal(d3.select(marker).datum().type, 'mbg');
-    assert.equal(nodes('.chart-context mask').length, 1);
-    assert.equal(nodes('.brush stop').length, 6);
+    assert.equal(nodes('.chart-context mask').length, 0);
+    assert.equal(nodes('.chart-context .sgv-selected').length, 1);
+    assert.equal(nodes('.selection-clip').length, 1);
     client.renderer.highlightContextLine();
-    assert.equal(nodes('.chart-context .sgv-lines')[0]
-      .getAttribute('mask'), null);
+    assert.equal(nodes('.chart-context .sgv-selected').length, 0);
   });
 
   it('retains forecast markers and their original tooltip binding', () => {
@@ -135,8 +135,7 @@ describe('smooth glucose lines', function () {
     client.entries = [entry(-5, 100), entry(0, 110)];
     client.chart.xScale2.range([0, 0]);
     client.renderer.addContextCircles();
-    assert.equal(nodes('.chart-context .sgv-lines')[0]
-      .getAttribute('mask'), null);
+    assert.equal(nodes('.chart-context .sgv-selected').length, 0);
     assert.ok(!env.document.body.innerHTML.includes('NaN'));
   });
 
