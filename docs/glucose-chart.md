@@ -59,3 +59,19 @@ remains visible.
 Bolus layout does not change plot height or the glucose scale.
 The overview retains its dimmed glucose curve. Badge layout is recomputed
 when the main chart redraws after changing its time range or size.
+
+## Landscape summary
+
+The summary reserves a bounded area above the chart. Clock and glucose
+share a fitted font size and are centered within their own boxes. Plugin
+pills wrap into a narrower column using the full summary height, including
+the space between the reading details and chart. Clock and glucose grow
+to their available width and height. Pills shrink to the central area;
+extra-long content scales down without extending into the plot. The time
+range stays under the clock, with delta and reading age under glucose.
+Existing plugin DOM nodes and event handlers remain in place. Portrait
+layout clears the landscape positioning and sizing overrides.
+
+The browser build identity includes the JavaScript bundle and main
+stylesheet. Versioned asset URLs also invalidate cached styles when only
+CSS changes in a later release.
