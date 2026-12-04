@@ -46,6 +46,26 @@ describe('smooth glucose lines', function () {
     assert.equal(nodes('.sgv-hit').length, 1);
   });
 
+  it('draws averaged values while retaining original hover bindings', () => {
+    client.entries = [entry(-3, 100), entry(-2, 160),
+      entry(-1, 100), entry(0, 120)];
+    const before = JSON.stringify(client.entries);
+    let hovered;
+    draw((event, point) => { hovered = point; });
+    const data = require('../../lib/client/glucose-smoothing')(client.entries);
+    const expected = d3.line().x(e => client.chart.xScale(e.mills))
+      .y(e => client.chart.yScale(client.sbx.scaleEntry(e)))
+      .curve(d3.curveMonotoneX)(data);
+    assert.equal(nodes('.sgv-line')[0].getAttribute('d'), expected);
+    const hit = nodes('.sgv-hit')[0];
+    d3.select(hit).on('mousemove').call(hit, {
+      clientX: client.chart.xScale(client.entries[1].mills), clientY: 0
+    }, client.entries);
+    assert.strictEqual(hovered, client.entries[1]);
+    assert.equal(hovered.mgdl, 160);
+    assert.equal(JSON.stringify(client.entries), before);
+  });
+
   it('splits gaps and invalid readings without changing input', () => {
     client.entries = [entry(-40, 100), entry(-35, 110),
       entry(-20, 120), entry(-15, 130), entry(-14, NaN),

@@ -1,8 +1,14 @@
 # Glucose chart
 
 CGM readings use a monotone D3 curve in both the main chart and overview,
-independently of orientation. The curve passes through the readings without
-adding interpolated peaks. Gaps longer than ten minutes, invalid values,
+independently of orientation. Before drawing, each valid segment uses a
+centered three-minute moving average (90 seconds on either side), followed
+by monotone interpolation.
+The first and last readings stay unchanged, including the live endpoint.
+Sparse five-minute readings therefore retain their original values.
+This display filter reduces minute-to-minute jaggedness; it can soften
+short excursions. Colors and the warning halo still follow raw readings.
+Gaps longer than ten minutes, invalid values,
 and sensor-error values below 39 mg/dL break the line. An isolated reading
 remains a point rather than disappearing.
 
@@ -20,8 +26,9 @@ a mask on the history layer. Its black background and half-opacity
 colors and labels keep it quieter than the main chart in both orientations.
 The SVG renderer sets its own black fill and dimming, so inherited page
 colors or unavailable overview stylesheet rules cannot turn it white.
-Changing units or scale redraws the same source values; smoothing does not
-modify stored data.
+Changing units or scale redraws the same filtered line. Smoothing does not
+modify stored data, current glucose, deltas, alarms, forecast points or
+treatment anchors.
 
 The renderer compresses repeated gradient stops and uses one blurred path
 for all visible segments. Normal CGM samples do not each create a separate
