@@ -9,75 +9,101 @@ const makeChart = require('../fixtures/d3-chart');
 const markers = require('../../lib/client/bolus-markers');
 
 describe('bolus badges', function () {
-  it('separates nearby badges and keeps them inside the plot', () => {
+  it('sums colliding captions without losing original event anchors', () => {
     const items = Array.from({ length: 10 }, (_, i) => ({
-      treatment: { id: i }, x: 10 + i, y: 100, label: '0.5'
+      treatment: { id: i }, x: 10 + i, y: 35, label: '0.5', units: 0.5
     }));
-    const original = JSON.stringify(items);
-    const result = Array.from(markers.layout(items, 400, 400).values());
-    assert.ok(result.length >= 8 && result.length <= items.length);
-    result.forEach((a, i) => {
-      assert.ok(a.x - a.width / 2 >= 0 && a.x + a.width / 2 <= 400);
-      assert.ok(a.y - a.height / 2 >= 0 && a.y + a.height / 2 <= 400);
-      items.forEach(anchor => {
-        assert.ok(Math.hypot(
-          Math.max(0, Math.abs(a.x - anchor.x) - a.width / 2),
-          Math.max(0, Math.abs(a.y - anchor.y) - a.height / 2)) >= 12);
-      });
-      result.slice(i + 1).forEach(b => {
-        assert.ok(Math.abs(a.x - b.x) >= (a.width + b.width) / 2 + 8 ||
-          Math.abs(a.y - b.y) >= (a.height + b.height) / 2 + 8);
-      });
+    const before = JSON.stringify(items);
+    const result = markers.layout(items, 400, 70);
+    assert.equal(result.size, items.length);
+    const groups = Array.from(new Set(result.values()));
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].label, 'Σ5');
+    assert.equal(groups[0].anchors.length, items.length);
+    assert.equal(JSON.stringify(items), before);
+    groups[0].anchors.forEach(anchor => {
+      assert.ok(anchor.x >= groups[0].x - groups[0].width / 2);
+      assert.ok(anchor.x <= groups[0].x + groups[0].width / 2);
     });
-    assert.equal(JSON.stringify(items), original);
   });
 
-  it('reserves room for existing carb markers and labels', () => {
-    const obstacle = { x: 100, y: 60, radius: 25 };
-    const result = Array.from(markers.layout([
-      { treatment: {}, x: 100, y: 100, label: '2' }
-    ], 400, 400, [obstacle]).values())[0];
-    assert.ok(Math.hypot(
-      Math.max(0, Math.abs(result.x - obstacle.x) - result.width / 2),
-      Math.max(0, Math.abs(result.y - obstacle.y) - result.height / 2)) >=
-      obstacle.radius + 8);
-  });
-
-  it('rejects connector crossings in a narrow crowded plot', () => {
+  it('keeps every connector vertical, including coincident events', () => {
     const items = Array.from({ length: 6 }, (_, i) => ({
-      treatment: { i }, x: 187.2 + i * 2, y: 42 + i * 5, label: '.5'
+      treatment: { i }, x: i < 3 ? 190 : 194, y: 42 + i * 5,
+      label: '.5', units: 0.5
     }));
     const positions = markers.layout(items, 390, 140);
-    assert.equal(positions.size, items.length);
     markers.drawConnectors(client.chart.focus, positions, [], 390, 140);
-    const lines = nodes('.bolus-connector').map(node => ({
-      x: +node.getAttribute('x1'), y: +node.getAttribute('y1'),
-      dx: +node.getAttribute('x2') - +node.getAttribute('x1'),
-      dy: +node.getAttribute('y2') - +node.getAttribute('y1')
-    }));
-    lines.forEach((a, i) => lines.slice(i + 1).forEach(b => {
-      const determinant = a.dx * b.dy - a.dy * b.dx;
-      if (!determinant) return;
-      const x = b.x - a.x, y = b.y - a.y;
-      const t = (x * b.dy - y * b.dx) / determinant;
-      const u = (x * a.dy - y * a.dx) / determinant;
-      assert.ok(!(t >= 0 && t <= 1 && u >= 0 && u <= 1),
-        'connector segments intersected');
-    }));
+    const lines = nodes('.bolus-connector');
+    assert.equal(lines.length, items.length);
+    lines.forEach((line, i) => {
+      assert.equal(+line.getAttribute('x1'), items[i].x);
+      assert.equal(+line.getAttribute('x2'), items[i].x);
+      assert.equal(+line.getAttribute('y1'), items[i].y);
+    });
   });
 
-  it('keeps separate badges for treatments sharing a timestamp anchor', () => {
-    const items = Array.from({ length: 6 }, (_, i) => ({
-      treatment: { i }, x: 190, y: 70, label: '0.5'
+  it('recomputes grouping at the current pixel scale', () => {
+    const items = [0, 20, 40].map((x, i) => ({
+      treatment: { i }, x: x + 100, y: 80, label: '1', units: 1
     }));
-    assert.equal(markers.layout(items, 390, 140).size, items.length);
+    const narrow = new Set(markers.layout(items, 400, 70).values());
+    const wide = new Set(markers.layout(items.map(item =>
+      ({ ...item, x: item.x * 4 })), 800, 200).values());
+    assert.equal(narrow.size, 1);
+    assert.equal(wide.size, 3);
   });
 
-  it('falls back to ordinary markers when no badge fits', () => {
+  it('uses free vertical space before combining overlapping time columns',
+    () => {
+      const items = [100, 120, 140].map((x, i) => ({
+        treatment: { i }, x, y: 100, label: '1', units: 1
+      }));
+      const groups = [...new Set(markers.layout(items, 400, 300).values())];
+      assert.equal(groups.length, 3);
+      groups.forEach((group, i) => groups.slice(i + 1).forEach(other => {
+        assert.ok(Math.abs(group.y - other.y) >=
+          (group.height + other.height) / 2 + 8);
+      }));
+      assert.equal(groups.reduce((sum, group) => sum + group.anchors.length,
+        0), items.length);
+    });
+
+  it('falls back to ordinary markers only when the plot is too small', () => {
     assert.equal(markers.layout([
       { treatment: {}, x: 5, y: 5, label: '1' }
     ], 10, 10).size, 0);
   });
+
+  it('does not merge captions merely because the curve fills their column',
+    () => {
+      const items = [100, 120, 140].map((x, i) => ({
+        treatment: { i }, x, y: 100, label: '1', units: 1
+      }));
+      const curve = Array.from({ length: 100 }, (_, y) =>
+        ({ x: 120, y: y * 3, radius: 12 }));
+      const groups = new Set(markers.layout(items, 400, 300, curve).values());
+      assert.equal(groups.size, 3);
+    });
+
+  it('samples only the visible rendered curve without bridging path gaps',
+    () => {
+      const path = client.chart.focus.append('path')
+        .attr('class', 'sgv-line').node();
+      path.getTotalLength = () => 1000;
+      path.getPointAtLength = length => ({ x: length - 200, y: 65 });
+      const points = markers.curveObstacles(client.chart.focus, 400);
+      assert.ok(points.length > 100);
+      assert.ok(points.length <= 201);
+      assert.ok(points.every(p => p.x >= 0 && p.x <= 400 && p.y === 65));
+      const result = markers.layout([
+        { treatment: {}, x: 200, y: 100, label: '1', units: 1 }
+      ], 400, 300, points);
+      const badge = [...result.values()][0];
+      assert.ok(Math.abs(badge.y - 65) > badge.height / 2 + 12);
+      path.remove();
+      assert.deepEqual(markers.curveObstacles(client.chart.focus, 400), []);
+    });
 
   let env, state, client;
   beforeEach(function () {
@@ -88,7 +114,7 @@ describe('bolus badges', function () {
     client.sbx.data = { profile: { getCarbRatio: () => 10 } };
     client.ddata.treatments = [
       { mills: client.now - 60000, mgdl: 120, insulin: 0.5 },
-      { mills: client.now - 120000, mgdl: 120, insulin: 2, carbs: 20 }
+      { mills: client.now - 3600000, mgdl: 120, insulin: 2, carbs: 20 }
     ];
   });
   afterEach(function () { restoreDomGlobals(state); });
@@ -121,6 +147,30 @@ describe('bolus badges', function () {
     assert.equal(nodes('#bolus-halo').length, 1);
   });
 
+  it('renders one exact sum and all anchors without dragging the group', () => {
+    client.ddata.treatments = [0.1, 0.2, 0.3].map((insulin, i) => ({
+      mills: client.now - (60 + i) * 1000, mgdl: 120, insulin
+    }));
+    client.editMode = true;
+    client.chart.focusHeight = 70;
+    client.renderer.drawTreatments(client);
+    assert.deepEqual(nodes('.bolus-dose').map(n => n.textContent), ['Σ0.6']);
+    assert.equal(nodes('.bolus-anchor').length, 3);
+    assert.equal(nodes('.bolus-connector').length, 3);
+    const summary = nodes('.bolus-summary')[0];
+    const details = summary.querySelector('title').textContent.split('\n');
+    assert.equal(details.length, 3);
+    summary.querySelector('.bolus-badge').dispatchEvent(
+      new env.window.MouseEvent('mousedown', {
+        bubbles: true, cancelable: true, view: env.window,
+        clientX: 50, clientY: 50, buttons: 1
+      }));
+    assert.equal(nodes('.arrow,.drag-droparea').length, 0);
+    nodes('.bolus-connector').forEach(line => {
+      assert.equal(line.getAttribute('x1'), line.getAttribute('x2'));
+    });
+  });
+
   it('keeps the halo hollow and the connector outside the number', () => {
     client.renderer.drawTreatments(client);
     assert.equal(nodes('#bolus-halo feGaussianBlur')[0]
@@ -136,6 +186,29 @@ describe('bolus badges', function () {
     assert.ok(Math.abs(Math.abs(x - endX) -
       +badge.getAttribute('width') / 2) < 0.001 ||
       Math.abs(Math.abs(y - endY) - +badge.getAttribute('height') / 2) < 0.001);
+  });
+
+  it('dims the chart only inside individual and grouped badges', () => {
+    [client.ddata.treatments, [0.1, 0.2].map((insulin, i) => ({
+      mills: client.now - (60 + i) * 1000, mgdl: 120, insulin
+    }))].forEach(treatments => {
+      client.ddata.treatments = treatments;
+      client.renderer.drawTreatments(client);
+      const backdrops = nodes('.bolus-backdrop');
+      assert.equal(backdrops.length, nodes('.bolus-badge').length);
+      backdrops.forEach(backdrop => {
+        const badge = backdrop.parentNode.querySelector('.bolus-badge');
+        ['x', 'y', 'width', 'height', 'rx'].forEach(attribute =>
+          assert.equal(backdrop.getAttribute(attribute),
+            badge.getAttribute(attribute)));
+        assert.equal(backdrop.getAttribute('fill'), 'black');
+        assert.equal(backdrop.getAttribute('fill-opacity'), '0.85');
+        assert.equal(backdrop.getAttribute('filter'), null);
+        assert.equal(backdrop.parentNode.querySelector('.bolus-dose')
+          .getAttribute('filter'), null);
+        assert.ok(backdrop.compareDocumentPosition(badge) & 4);
+      });
+    });
   });
 
   it('masks every badge and carb label from all connector lines', () => {

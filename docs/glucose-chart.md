@@ -68,19 +68,26 @@ A browser preview does not establish long-running kiosk stability.
 
 Visible bolus doses use unfilled rounded fuchsia rectangles with larger
 bold white numbers without a unit suffix. A soft halo follows each outline.
-A connector and dot retain the original time and glucose anchor;
-nearby badges move above or below it, then sideways when necessary.
-Forecast points also reserve space so they cannot obscure dose numbers.
-Badges stay inside the main plot and leave space between their outlines.
-Placement rejects crossing or overlapping connectors and favors short
-connections. Treatments at the same instant may share their starting dot.
-A shared mask
-keeps every connector clear of badge interiors and carb labels; connectors
-remain dimmer than the dose outlines.
-Carb labels and treatment hover/edit handlers remain available. Hidden
-small-dose labels retain their configured behavior. The layout search is
-bounded; if no clear placement is found, the ordinary treatment marker
-remains visible.
+A translucent black SVG underlay dims chart strokes inside each badge,
+including shared sums, while leaving text sharp and the outline hollow.
+It does not depend on CSS backdrop filters on older kiosk browsers.
+Each original event retains a dot and a strictly vertical connector at its
+original time. Captions first use free vertical space without overlapping
+other badges. When space is exhausted, nearby captions merge into a
+`Σ` sum, keeping a separate connector for every included event,
+including events with identical timestamps. Grouping is recomputed in
+screen pixels when zooming or resizing; records and doses are unchanged.
+Shared captions list original times and doses in a native hover title and
+cannot be dragged as if they represented a single treatment. Individual
+anchor tooltips and edit gestures remain attached to the original events.
+Labels sit above or below the curve and reserve space for carb labels and
+forecasts. Placement samples the actual visible SVG glucose paths, including
+their smoothing and active scale, and avoids strokes where space allows.
+Disconnected paths retain their gaps. In a fully packed plot labels use
+the least obstructed vertical
+position. A shared mask keeps connectors outside captions and carb labels.
+Very small plots retain ordinary treatment markers. Hidden small-dose
+labels retain their configured behavior.
 
 Bolus layout does not change plot height or the glucose scale.
 The overview retains its dimmed glucose curve. Badge layout is recomputed
