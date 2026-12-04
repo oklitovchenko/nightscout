@@ -37,3 +37,25 @@ npx mocha tests/client-core/glucose-line.test.js \
 Before release, inspect a synthetic Docker dataset in both orientations,
 including a data gap, low/high excursions, tooltips and range changes.
 A browser preview does not establish long-running kiosk stability.
+
+## Bolus badges
+
+Visible bolus doses use unfilled rounded fuchsia rectangles with larger
+bold white numbers without a unit suffix. A soft halo follows each outline.
+A connector and dot retain the original time and glucose anchor;
+nearby badges move above or below it, then sideways when necessary.
+Forecast points also reserve space so they cannot obscure dose numbers.
+Badges stay inside the main plot and leave space between their outlines.
+Placement rejects crossing or overlapping connectors and favors short
+connections. Treatments at the same instant may share their starting dot.
+A shared mask
+keeps every connector clear of badge interiors and carb labels; connectors
+remain dimmer than the dose outlines.
+Carb labels and treatment hover/edit handlers remain available. Hidden
+small-dose labels retain their configured behavior. The layout search is
+bounded; if no clear placement is found, the ordinary treatment marker
+remains visible.
+
+Bolus layout does not change plot height or the glucose scale.
+The overview retains its dimmed glucose curve. Badge layout is recomputed
+when the main chart redraws after changing its time range or size.

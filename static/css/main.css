@@ -837,3 +837,36 @@ a, a:visited, a:link {
     line-height: 13px;
   }
 }
+
+.bolus-connector {
+  stroke: #ff00cc;
+  stroke-width: 1.5;
+  stroke-opacity: 0.4;
+  pointer-events: none;
+}
+
+.bolus-anchor, .bolus-badge {
+  fill: none;
+  stroke: #ff4dde;
+  stroke-width: 1.5;
+}
+
+.bolus-badge {
+  pointer-events: all;
+}
+
+.bolus-dose {
+  fill: #fff;
+  font-size: 24px;
+  font-weight: bold;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.bolus-glow {
+  fill: none;
+  stroke: #ff00cc;
+  stroke-width: 5;
+  opacity: 0.18;
+  pointer-events: none;
+}
