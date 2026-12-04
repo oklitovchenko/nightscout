@@ -272,6 +272,68 @@ describe('browser authorization recovery', function () {
     });
   });
 
+  function closeTransport () {
+    client.alarmSocket.connected = false;
+    client.socket.active = client.alarmSocket.active = true;
+    Object.assign(client.socket.io, {
+      _readyState: 'closed', skipReconnect: false,
+      reconnection: () => true
+    });
+    client.socket.io.engine.readyState = 'closed';
+  }
+
+  it('reopens stalled transport once per retry interval after a grace period',
+    () => {
+      checkDisconnected(advance => {
+        closeTransport();
+        client.recovery.checkConnection();
+        advance(59); client.recovery.checkConnection();
+        assert.equal(client.socket.connections, 0);
+        advance(1); client.recovery.checkConnection();
+        assert.equal(client.socket.connections, 1);
+        assert.equal(client.alarmSocket.connections, 1);
+        advance(15); client.recovery.checkConnection();
+        assert.equal(client.socket.connections, 1);
+        advance(15); client.recovery.checkConnection();
+        assert.equal(client.socket.connections, 2);
+      });
+    });
+
+  it('leaves opening, disabled and intentionally inactive transports alone',
+    () => {
+      checkDisconnected(advance => {
+        closeTransport();
+        client.recovery.checkConnection(); advance(60);
+        client.socket.io._readyState = 'opening';
+        client.recovery.checkConnection();
+        client.socket.io._readyState = 'closed';
+        client.socket.io.skipReconnect = true;
+        client.recovery.checkConnection();
+        client.socket.io.skipReconnect = false;
+        client.socket.io.reconnection = () => false;
+        client.recovery.checkConnection();
+        client.socket.io.reconnection = () => true;
+        client.socket.active = false;
+        client.recovery.checkConnection();
+        assert.equal(client.socket.connections, 0);
+        assert.equal(client.alarmSocket.connections, 0);
+      });
+    });
+
+  it('does not restart transport after explicit authorization denial', () => {
+    checkDisconnected(advance => {
+      closeTransport();
+      client.recovery.checkConnection();
+      client.recovery.reconnect('data');
+      advance(60); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+      requests[0].options.error({ status: 403 });
+      advance(60); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+      assert.equal(prompts, 1);
+    });
+  });
+
   it('does not rejoin while authorization is pending or denied', () => {
     checkDisconnected(advance => {
       client.recovery.checkConnection();

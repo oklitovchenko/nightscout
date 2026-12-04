@@ -21,15 +21,19 @@ The authorization layer retains its existing reconnect and JWT recovery.
 When only the data socket is disconnected while the alarm socket and
 shared transport remain connected, the existing clock checks its state.
 After a fifteen-second grace period, it rejoins only the data namespace,
-at most once every thirty seconds. Normal shared-transport recovery stays
-with Socket.IO. Pending authorization and explicit authentication failures
-prevent these attempts; no permissions or credentials are changed.
+at most once every thirty seconds. Socket.IO handles normal transport
+retries. If both active namespaces remain disconnected with a closed
+transport for a minute, the watchdog removes their subscriptions and
+reconnects both, at most once every thirty seconds. An opening transport,
+explicitly disabled reconnection, pending authorization, and authentication
+failures prevent these attempts. No permissions or credentials change.
 
 Regression checks:
 
 ```sh
 npx mocha tests/client-core/version-updates.test.js \
   tests/client-core/authorization-recovery.test.js \
+  tests/client-core/transport-recovery.test.js \
   tests/api.client-version.test.js --exit
 ```
 
