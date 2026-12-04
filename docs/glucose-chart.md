@@ -81,8 +81,12 @@ Shared captions list original times and doses in a native hover title and
 cannot be dragged as if they represented a single treatment. Individual
 anchor tooltips and edit gestures remain attached to the original events.
 Labels sit above or below the curve and reserve space for carb labels and
-forecasts. Placement samples the actual visible SVG glucose paths, including
-their smoothing and active scale, and avoids strokes where space allows.
+forecasts. Placement derives narrow bounds from the same D3 Bezier curves
+used for the smoothed line in the active scale. The bounds include stroke
+padding and are cached until the rendered paths or plot size change.
+No native SVG path-length or point queries run during caption placement.
+This keeps curve avoidance available on slower browsers without blocking
+their main thread. Placement avoids strokes where space allows.
 Disconnected paths retain their gaps. In a fully packed plot labels use
 the least obstructed vertical
 position. A shared mask keeps connectors outside captions and carb labels.

@@ -90,6 +90,34 @@ describe('smooth glucose lines', function () {
     assert.equal(nodes('.sgv-line,.sgv-glow,.sgv-hit').length, 0);
   });
 
+  it('caches curve bounds and invalidates data, scale, size and empty views',
+    () => {
+      client.entries = [entry(-10, 100), entry(-5, 170), entry(0, 110)];
+      draw(() => {});
+      const first = line.obstacles();
+      assert.ok(first.length > 0);
+      draw(() => {});
+      assert.strictEqual(line.obstacles(), first);
+      client.entries[1].mgdl = 200;
+      draw(() => {});
+      assert.notStrictEqual(line.obstacles(), first);
+      const changed = line.obstacles();
+      client.chart.xScale.domain([client.now - 2 * minute, client.now]);
+      draw(() => {});
+      assert.notStrictEqual(line.obstacles(), changed);
+      const scaled = line.obstacles();
+      client.chart.focusHeight += 10;
+      draw(() => {});
+      assert.notStrictEqual(line.obstacles(), scaled);
+      const focus = line.obstacles();
+      line.draw(client.chart.context, client.chart.xScale2,
+        client.chart.yScale2, 'context', client.chart.contextHeight);
+      assert.strictEqual(line.obstacles(), focus);
+      client.entries = [];
+      draw(() => {});
+      assert.deepEqual(line.obstacles(), []);
+    });
+
   it('preserves colors and glows only outside the target range', () => {
     client.entries = [entry(-15, 50, 'red'), entry(-10, 100),
       entry(-5, 200, 'yellow'), entry(0, 300, 'red')];
@@ -169,6 +197,11 @@ describe('smooth glucose lines', function () {
     const expected = client.chart.yScale(5).toFixed(3);
     assert.ok(data.includes(String(+expected)));
     assert.ok(!/NaN|Infinity/.test(data));
+    const x = client.chart.xScale(client.now - 5 * minute);
+    const y = client.chart.yScale(5);
+    assert.ok(line.obstacles().some(p =>
+      Math.abs(x - p.x) <= p.width / 2 + p.radius &&
+      Math.abs(y - p.y) <= p.height / 2 + p.radius));
   });
 
   it('shows the nearest original reading through the wider hover path', () => {

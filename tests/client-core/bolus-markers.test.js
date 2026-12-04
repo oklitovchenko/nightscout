@@ -86,24 +86,21 @@ describe('bolus badges', function () {
       assert.equal(groups.size, 3);
     });
 
-  it('samples only the visible rendered curve without bridging path gaps',
-    () => {
-      const path = client.chart.focus.append('path')
-        .attr('class', 'sgv-line').node();
-      path.getTotalLength = () => 1000;
-      path.getPointAtLength = length => ({ x: length - 200, y: 65 });
-      const points = markers.curveObstacles(client.chart.focus, 400);
-      assert.ok(points.length > 100);
-      assert.ok(points.length <= 201);
-      assert.ok(points.every(p => p.x >= 0 && p.x <= 400 && p.y === 65));
-      const result = markers.layout([
-        { treatment: {}, x: 200, y: 100, label: '1', units: 1 }
-      ], 400, 300, points);
-      const badge = [...result.values()][0];
-      assert.ok(Math.abs(badge.y - 65) > badge.height / 2 + 12);
-      path.remove();
-      assert.deepEqual(markers.curveObstacles(client.chart.focus, 400), []);
+  it('places badges without calling native SVG path geometry', () => {
+    client.entries = [-10, -5, 0].map((minutes, i) => ({
+      type: 'sgv', mills: client.now + minutes * 60000,
+      mgdl: 100 + i * 20, color: '#4cff00'
+    }));
+    client.renderer.addFocusCircles();
+    nodes('.sgv-line').forEach(path => {
+      path.getTotalLength = path.getPointAtLength = () => {
+        throw new Error('native SVG sampling must not run');
+      };
     });
+    client.renderer.drawTreatments(client);
+    assert.equal(nodes('.bolus-anchor').length, 2);
+    assert.equal(nodes('.bolus-connector').length, 2);
+  });
 
   let env, state, client;
   beforeEach(function () {
