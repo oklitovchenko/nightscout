@@ -22,6 +22,7 @@ describe('browser authorization recovery', function () {
         this.handlers[event] = handler;
       },
       emit(event, data, reply) { this.sent.push({ event, data, reply }); },
+      disconnect() { this.connected = false; },
       connect() { this.connections++; }
     };
   }
@@ -228,6 +229,60 @@ describe('browser authorization recovery', function () {
       ['connect', 'disconnect']);
     assert.deepEqual(Object.keys(client.alarmSocket.handlers), ['connect']);
     assert.equal(prompts, 0);
+  });
+
+  function checkDisconnected (advance) {
+    const original = Date.now;
+    let now = original();
+    Date.now = () => now;
+    try {
+      client.socket.io = { engine: { readyState: 'open' } };
+      client.socket.connected = false;
+      advance(seconds => { now += seconds * 1000; });
+    } finally { Date.now = original; }
+  }
+
+  it('rejoins a stuck data namespace without touching alarms', function () {
+    checkDisconnected(advance => {
+      client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+      advance(15); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 1);
+      assert.equal(client.alarmSocket.connections, 0);
+      advance(15); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 1);
+      advance(15); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 2);
+      client.socket.connected = true;
+      advance(30); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 2);
+    });
+  });
+
+  it('leaves shared transport recovery to Socket.IO', function () {
+    checkDisconnected(advance => {
+      client.recovery.checkConnection();
+      client.socket.io.engine.readyState = 'closed';
+      advance(60); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+      client.socket.io.engine.readyState = 'open';
+      client.alarmSocket.connected = false;
+      advance(60); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+    });
+  });
+
+  it('does not rejoin while authorization is pending or denied', () => {
+    checkDisconnected(advance => {
+      client.recovery.checkConnection();
+      client.recovery.reconnect('data');
+      advance(30); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+      requests[0].options.error({ status: 403 });
+      advance(60); client.recovery.checkConnection();
+      assert.equal(client.socket.connections, 0);
+      assert.equal(prompts, 1);
+    });
   });
 
   it('parses within the Firefox 68 ECMAScript syntax level', () => {

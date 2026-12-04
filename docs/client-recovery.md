@@ -14,13 +14,23 @@ Versioned script and stylesheet URLs bypass cached assets. Network errors
 and missing
 build identities do not trigger a refresh. Service workers are optional.
 
+The authorization layer retains its existing reconnect and JWT recovery.
+When only the data socket is disconnected while the alarm socket and
+shared transport remain connected, the existing clock checks its state.
+After a fifteen-second grace period, it rejoins only the data namespace,
+at most once every thirty seconds. Normal shared-transport recovery stays
+with Socket.IO. Pending authorization and explicit authentication failures
+prevent these attempts; no permissions or credentials are changed.
+
 Regression checks:
 
 ```sh
 npx mocha tests/client-core/version-updates.test.js \
+  tests/client-core/authorization-recovery.test.js \
   tests/api.client-version.test.js --exit
 ```
 
 Before release, use a disposable Docker server and synthetic data to check
-version changes with an open form and recovery after a temporary outage.
-Unit tests do not establish long-running kiosk stability.
+version changes with an open form, recovery after a temporary outage, and
+a disconnected data namespace while alarms remain connected. Unit tests
+do not establish long-running kiosk stability.
