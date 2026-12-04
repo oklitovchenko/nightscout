@@ -80,6 +80,61 @@ windows and can legitimately differ for the same timestamp.
 An invalid history range returns HTTP 400, an authorization failure 401,
 and storage failure or archive saturation 503.
 
+## History summary
+
+`GET /api/v1/phone-activity/summary`
+
+```text
+edges=1800000055000,1800000060000,1800000069000
+```
+
+Pass one comma-separated `edges` parameter with 2 to 193 strictly increasing
+UTC epoch millisecond values. Adjacent edges describe a half-open interval.
+Unequal widths are supported. The maximum span is 48 hours. Encode the
+parameter with the client's usual URL encoding.
+
+```json
+{
+  "schemaVersion": 1,
+  "algorithm": "iphone-feature-temporal-v2",
+  "coverage": { "from": 1800000055000, "to": 1800000069000 },
+  "bins": [
+    {
+      "start": 1800000055000,
+      "end": 1800000060000,
+      "kind": "phone_resting",
+      "missingMs": 0,
+      "unknownMs": 0
+    },
+    {
+      "start": 1800000060000,
+      "end": 1800000069000,
+      "kind": null,
+      "missingMs": 9000,
+      "unknownMs": 0
+    }
+  ]
+}
+```
+
+The server returns one bin per requested interval in order, with the original
+edges. Coverage has the same meaning as in `history`. `missingMs` includes
+gaps and time outside coverage. `unknownMs` measures slots classified as
+`unknown`. Both count in the full bin duration.
+
+A kind is returned when it occupies more than half the bin duration. If
+several resolved kinds together cover at least half without a majority, the
+result is `mixed`. The result is `null` when there is too little evidence for
+an icon. For example, five seconds of walking and 55 seconds of missing data
+yield `null` in a 60-second bin.
+
+When the chart pans or zooms, convert each visible cell boundary through its
+time scale and send the new edges. Draw the returned kind. Cancel superseded
+requests and discard late responses for other edges. Server-side cancellation
+stops additional archive page reads and allows already shared loads to finish.
+Invalid edges return HTTP 400. Authentication, cache headers, and storage
+errors follow the other activity endpoints.
+
 ## Server behavior
 
 The server uses original measurement times to correlate motion and GPS.

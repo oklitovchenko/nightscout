@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { createPhoneActivity } = require('../lib/server/phone-activity');
 const { buildTimeline } = require('../lib/server/phone-activity/timeline');
+const summarize = require('../lib/server/phone-activity/summary');
 
 const START = 1800000000000;
 const SESSION = '00000000-0000-4000-8000-000000000001';
@@ -81,6 +82,7 @@ function fixture(rows, now) {
   const collection = {
     find(filter, options) {
       queries.push({ filter, options });
+      state.onFind?.(filter);
       let limit;
       let descendingDate;
       return {
@@ -267,7 +269,51 @@ describe('Phone activity from devicestatus', () => {
     const result = await api.history(START, to);
     assert.deepEqual(result.slots, []);
     assert.deepEqual(result.gaps, [{ from: START, to }]);
+    const { bins } = await api.summary([START, to]);
+    assert.deepEqual(bins, [
+      { start: START, end: to, kind: null, missingMs: 20000, unknownMs: 0 }
+    ]);
   });
+
+  it('aggregates across archive pages and clips the 48-hour lookback',
+    async () => {
+      const hour = 3600000;
+      const page = START - START % (3 * hour);
+      const now = page + 48 * hour - 7500;
+      const rows = [activity(page - 20000), activity(page)];
+      const { api, queries } = fixture(rows, now);
+      const edges = [page - 11000, page - 3000, page + 2500, page + 13000];
+      const result = await api.summary(edges);
+      assert.deepEqual(result.coverage, {
+        from: page - 7500, to: page + 13000
+      });
+      assert.deepEqual(result.bins.map((bin) => bin.missingMs), [3500, 0, 0]);
+      assert.ok(result.bins.every((bin) => bin.kind === 'stationary'));
+      const count = queries.length;
+      const changed = await api.summary([edges[0], page + 1000, edges.at(-1)]);
+      assert.equal(queries.length, count);
+      assert.deepEqual(changed.bins.map((bin) => bin.end),
+        [page + 1000, edges.at(-1)]);
+    });
+
+  it('stops loading further pages after a summary request is abandoned',
+    async () => {
+      const pageMs = 3 * 3600000;
+      const page = START - START % pageMs;
+      const { api, state, queries } = fixture([activity(page)],
+        page + 3 * pageMs);
+      const controller = new AbortController();
+      const warmup = 10 * 60000;
+      state.onFind = (filter) => {
+        if (filter.date.$gte === page - warmup) controller.abort();
+      };
+      await assert.rejects(api.summary(
+        [page, page + 2 * pageMs], controller.signal), { name: 'AbortError' });
+      assert.ok(queries.some(({ filter }) =>
+        filter.date.$gte === page - warmup));
+      assert.ok(queries.every(({ filter }) =>
+        filter.date.$gte !== page + pageMs - warmup));
+    });
 
   it('does not promote an old report after a backwards clock correction',
     async () => {
@@ -337,6 +383,10 @@ describe('Phone activity from devicestatus', () => {
         const report = await api.current();
         assert.equal(report.current.measuredAt, START + 19960);
         assert.equal((await api.history(START, START + 20000)).slots.length, 4);
+        const edges = [START, START + 15000, START + 23000];
+        const { bins } = await api.summary(edges);
+        assert.deepEqual(bins.map((bin) => [bin.kind, bin.missingMs]),
+          [['stationary', 0], ['stationary', 3000]]);
         const plan = await collection.find({
           date: { $gte: START }, device: /^aaps-activity:\/\//
         }).hint(index).explain('executionStats');
@@ -349,5 +399,51 @@ describe('Phone activity from devicestatus', () => {
           await client.close();
         }
       }
+    });
+});
+
+describe('Phone activity summary bins', () => {
+  it('weighs each kind against the entire interval including missing time',
+    () => {
+      const edges = [0, 60000, 70000, 80000, 90000, 100000];
+      const coverage = { from: 0, to: 95000 };
+      const slots = [
+        { start: 0, end: 5000, kind: 'walk' },
+        { start: 60000, end: 65000, kind: 'walk_irregular' },
+        { start: 65000, end: 70000, kind: 'run' },
+        { start: 70000, end: 75000, kind: 'unknown' },
+        { start: 70000, end: 75000, kind: 'unknown' },
+        { start: 75000, end: 80000, kind: 'unknown' },
+        { start: 80000, end: 85000, kind: 'still_irregular' },
+        { start: 85000, end: 90000, kind: 'still_irregular' },
+        { start: 90000, end: 95000, kind: 'transport' }
+      ];
+      const bins = summarize(edges, coverage, slots.reverse());
+      assert.deepEqual(bins.map((bin) =>
+        [bin.kind, bin.missingMs, bin.unknownMs]), [
+        [null, 55000, 0], ['mixed', 0, 0], ['unknown', 0, 10000],
+        ['still_irregular', 0, 0], [null, 5000, 0]
+      ]);
+    });
+
+  it('reuses slots across unequal time cells and recalculates for new edges',
+    () => {
+      const coverage = { from: 0, to: 10000 };
+      const slots = [
+        { start: 0, end: 5000, kind: 'walk' },
+        { start: 5000, end: 10000, kind: 'run_irregular' }
+      ];
+      const sample = (edges) => summarize(edges, coverage, slots).map((bin) =>
+        [bin.start, bin.end, bin.kind]);
+      assert.deepEqual(sample([1000, 4000, 6000, 10000]), [
+        [1000, 4000, 'walk'], [4000, 6000, 'mixed'],
+        [6000, 10000, 'run_irregular']
+      ]);
+      assert.deepEqual(sample([1000, 7000, 10000]), [
+        [1000, 7000, 'walk'], [7000, 10000, 'run_irregular']
+      ]);
+      assert.deepEqual(summarize([1, 2], null, slots), [
+        { start: 1, end: 2, kind: null, missingMs: 1, unknownMs: 0 }
+      ]);
     });
 });

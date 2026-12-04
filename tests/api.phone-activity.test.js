@@ -15,7 +15,7 @@ const FROM = 1_740_000_000_000;
 const TO = FROM + 20_000;
 
 // Exercise the Express stack and HTTP response without a local listener.
-function request (app, url, headers = {}, method = 'GET') {
+function request (app, url, headers = {}, method = 'GET', onResponse) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     const socket = new Duplex({
@@ -43,6 +43,10 @@ function request (app, url, headers = {}, method = 'GET') {
       const body = response.slice(response.indexOf('\r\n\r\n') + 4);
       resolve({ status: res.statusCode, headers: res.getHeaders(), body });
     });
+    if (onResponse) {
+      res.on('close', () => resolve({ closed: true }));
+      onResponse(res, socket);
+    }
     app(req, res);
   });
 }
@@ -82,6 +86,10 @@ function fixture (authDefaultRoles = 'denied') {
       async history (from, to) {
         calls.push(['history', from, to]);
         return { from, to, intervals: [] };
+      },
+      async summary (edges, signal) {
+        calls.push(['summary', edges, signal.aborted]);
+        return { schemaVersion: 1, coverage: null, bins: [] };
       }
     }
   };
@@ -174,6 +182,124 @@ describe('Phone activity read API', function () {
       });
       assert.deepEqual(calls, [['history', FROM, TO]]);
     });
+
+  it('passes irregular summary edges and keeps the raw history route',
+    async function () {
+      const { app, bearer, calls, ctx } = fixture();
+      const middle = FROM + 7000;
+      const result = {
+        schemaVersion: 1,
+        algorithm: 'iphone-feature-temporal-v2',
+        coverage: { from: FROM, to: TO },
+        bins: [
+          {
+            start: FROM, end: middle, kind: 'walk', missingMs: 0, unknownMs: 0
+          },
+          {
+            start: middle, end: TO, kind: null, missingMs: 13000, unknownMs: 0
+          }
+        ]
+      };
+      ctx.phoneActivity.summary = async (edges, signal) => {
+        calls.push(['summary', edges, signal.aborted]);
+        return result;
+      };
+      const headers = { authorization: 'Bearer ' + bearer };
+      const response = await request(app,
+        BASE + `/summary?edges=${FROM}%2C${middle}%2C${TO}`, headers);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers['cache-control'], 'private, no-store');
+      assert.deepEqual(JSON.parse(response.body), result);
+
+      const raw = await request(app, BASE + `/history?from=${FROM}&to=${TO}`,
+        headers);
+      assert.equal(raw.status, 200);
+      assert.deepEqual(JSON.parse(raw.body), {
+        from: FROM, to: TO, intervals: []
+      });
+      assert.deepEqual(calls, [
+        ['summary', [FROM, middle, TO], false], ['history', FROM, TO]
+      ]);
+    });
+
+  it('bounds summary edge count, length and span before invoking the service',
+    async function () {
+      const { app, bearer, calls } = fixture();
+      const path = BASE + '/summary?';
+      const headers = { authorization: 'Bearer ' + bearer };
+      const excessive = Array.from({ length: 194 }, (_, i) => FROM + i);
+      for (const query of ['', `edges=${FROM}`, `edges=${FROM},`,
+        `edges=${FROM},${FROM}`, `edges=${TO},${FROM}`, `edges=-1,${TO}`,
+        `edges=1e6,${TO}`, `edges=${FROM}.5,${TO}`,
+        `edges=${FROM},9007199254740992`,
+        `edges=${FROM},${FROM + 172_800_001}`,
+        `edges=${FROM},${TO}&edges=${FROM},${TO}`, `edges[]=1&edges[]=2`,
+        `edges=${'9'.repeat(4000)}`, `edges=${excessive.join(',')}`]) {
+        const response = await request(app, path + query, headers);
+        assert.equal(response.status, 400);
+        assert.equal(response.headers['cache-control'], 'private, no-store');
+      }
+      assert.deepEqual(calls, []);
+
+      const maximum = Array.from({ length: 193 }, (_, i) => FROM + i * 900000);
+      const response = await request(app, path + 'edges=' + maximum.join(','),
+        headers);
+      assert.equal(response.status, 200);
+      assert.deepEqual(calls, [['summary', maximum, false]]);
+    });
+
+  it('never invokes summary before authenticating and checking read access',
+    async function () {
+      const { app, calls, entriesToken } = fixture();
+      const url = BASE + `/summary?edges=${FROM},${TO}`;
+      for (const path of [url, url + `&token=${entriesToken}`]) {
+        const response = await request(app, path);
+        assert.equal(response.status, 401);
+        assert.equal(response.headers['cache-control'], 'private, no-store');
+      }
+      assert.deepEqual(calls, []);
+    });
+
+  it('aborts summary work when the connection closes before a response',
+    async function () {
+      const { app, bearer, ctx } = fixture();
+      const headers = { authorization: 'Bearer ' + bearer };
+      let disconnect, response, activeSignal;
+      ctx.phoneActivity.summary = (_edges, signal) => {
+        activeSignal = signal;
+        return new Promise(resolve => {
+          signal.addEventListener('abort', () => resolve({ bins: [] }),
+            { once: true });
+          disconnect();
+        });
+      };
+      const result = await request(app, BASE + `/summary?edges=${FROM},${TO}`,
+        headers, 'GET', (res, socket) => {
+          response = res;
+          disconnect = () => socket.destroy();
+        });
+      assert.equal(result.closed, true);
+      assert.equal(activeSignal.aborted, true);
+      assert.equal(response.headersSent, false);
+    });
+
+  it('sanitizes summary failures and rejects writes', async function () {
+    const { app, bearer, calls, ctx } = fixture();
+    ctx.phoneActivity.summary = async () => {
+      throw new Error('synthetic private storage detail');
+    };
+    const headers = { authorization: 'Bearer ' + bearer };
+    const url = BASE + `/summary?edges=${FROM},${TO}`;
+    const response = await request(app, url, headers);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers['cache-control'], 'private, no-store');
+    assert.deepEqual(JSON.parse(response.body), {
+      status: 503, message: 'Phone activity unavailable'
+    });
+    const write = await request(app, url, headers, 'POST');
+    assert.equal(write.status, 404);
+    assert.deepEqual(calls, []);
+  });
 
   it('reports a sanitized service failure and exposes no write methods',
     async function () {
