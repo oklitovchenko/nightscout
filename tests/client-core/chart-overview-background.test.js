@@ -36,9 +36,7 @@ describe('overview background layering', function () {
       .map(node => node.textContent);
     const originalTicks = ticks();
     assert.ok(originalTicks.length > 0);
-    client.chart.xScale.domain([
-      new Date(client.now - 6 * 3600000), new Date(client.now)
-    ]);
+    client.focusRangeMS = 6 * 3600000;
     client.layout.width = 800;
     client.chart.update(true);
     assert.ok(ticks().length > 0);
