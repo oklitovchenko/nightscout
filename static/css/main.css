@@ -911,6 +911,7 @@ a, a:visited, a:link {
     position: absolute;
     margin: 0;
     font-size: var(--status-font, 12px);
+    opacity: 0.55;
     line-height: 1.1;
     text-align: center;
   }

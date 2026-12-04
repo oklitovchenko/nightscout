@@ -76,6 +76,8 @@ the space between the reading details and chart. Clock and glucose grow
 to their available width and height. Pills shrink to the central area;
 extra-long content scales down without extending into the plot. The time
 range stays under the clock, with delta and reading age under glucose.
+Central status pills use reduced opacity to keep attention on the clock
+and glucose at night; delta and reading age retain their full intensity.
 Existing plugin DOM nodes and event handlers remain in place. Portrait
 layout clears the landscape positioning and sizing overrides.
 
