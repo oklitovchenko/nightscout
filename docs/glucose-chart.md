@@ -99,6 +99,6 @@ and glucose at night; delta and reading age retain their full intensity.
 Existing plugin DOM nodes and event handlers remain in place. Portrait
 layout clears the landscape positioning and sizing overrides.
 
-The browser build identity includes the JavaScript bundle and main
-stylesheet. Versioned asset URLs also invalidate cached styles when only
-CSS changes in a later release.
+The browser build identity includes the JavaScript bundle, main
+stylesheet and main-page template. Versioned asset URLs also invalidate
+cached styles when only CSS changes in a later release.

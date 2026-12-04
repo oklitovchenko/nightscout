@@ -48,6 +48,28 @@ describe('client build identity', function () {
     assert.notEqual(first.locals.clientVersion, second.locals.clientVersion);
   });
 
+  it('detects template-only changes and remains stable across restarts', () => {
+    fs.writeFileSync(bundle, 'synthetic-bundle');
+    const template = path.join(directory, 'index.html');
+    fs.writeFileSync(template, '<head></head>');
+    const first = express(); register(first, bundle, null, template);
+    const same = express(); register(same, bundle, null, template);
+    assert.equal(first.locals.clientVersion, same.locals.clientVersion);
+    fs.writeFileSync(template, '<head><meta name="color-scheme" ' +
+      'content="dark light"></head>');
+    const second = express(); register(second, bundle, null, template);
+    assert.notEqual(first.locals.clientVersion, second.locals.clientVersion);
+  });
+
+  it('returns unavailable when a required template is missing', async () => {
+    fs.writeFileSync(bundle, 'synthetic-bundle');
+    const server = express();
+    register(server, bundle, null, path.join(directory, 'missing.html'));
+    const response = await request(server).get('/client-version.json');
+    assert.equal(response.status, 503);
+    assert.deepEqual(response.body, { version: null });
+  });
+
   it('returns unavailable when a required stylesheet is missing', async () => {
     fs.writeFileSync(bundle, 'synthetic-bundle');
     const server = express();

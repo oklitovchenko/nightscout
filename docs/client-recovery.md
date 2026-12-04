@@ -1,7 +1,8 @@
 # Browser recovery
 
 The main chart checks `/client-version.json` once a minute. The endpoint
-returns a SHA-256 identity of the application bundle and main stylesheet with
+returns a SHA-256 identity of the application bundle, main stylesheet and
+main-page template with
 `Cache-Control: no-store`. Restarting the same image keeps that identity.
 Clients without this checker need one manual reload to adopt it.
 
