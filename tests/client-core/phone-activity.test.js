@@ -395,9 +395,33 @@ describe('phone activity on the chart', function () {
     chart.getForecastData = forecast([17, 39, 61, 83]);
     const fallback = planCurrent(layouts, chart, client, 100, 400, true);
     assert.equal(fallback.overlaps, true);
-    assert.equal(fallback.layout.row, false);
+    assert.equal(fallback.layout.row, true);
+    assert.ok(fallback.placement.y - fallback.layout.height / 2 >= 0);
+    assert.ok(fallback.placement.y + fallback.layout.height / 2 <= 100);
   });
 
+  it('lifts a tall icon when its pills clear the forecast independently',
+    () => {
+      const chart = {
+        xScale: d3.scaleTime().domain([0, 100, 200]),
+        yScale: value => value,
+        focusHeight: 150,
+        getForecastData: () => [
+          { mills: 100, y: 98, forecastType: 'test' },
+          { mills: 200, y: 60, forecastType: 'test' }
+        ]
+      };
+      const client = { sbx: { scaleEntry: point => point.y } };
+      const layouts = [{
+        row: true, width: 280, height: 80,
+        parts: [{ left: 0, right: 80, top: 0, bottom: 80 },
+          { left: 84, right: 280, top: 24, bottom: 56 }]
+      }];
+      const plan = planCurrent(layouts, chart, client, 100, 400, true);
+      assert.equal(plan.overlaps, false);
+      assert.ok(plan.placement.y - 40 >= 0);
+      assert.ok(plan.placement.y + 16 <= 58);
+    });
   it('anchors the divider and keeps the pills in view on small screens', () => {
     const env = createSecureDOM('<!doctype html><html><body></body></html>');
     const state = installDomGlobals(env);

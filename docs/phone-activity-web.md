@@ -13,6 +13,9 @@ Expired, disabled or unauthorized current states clear the live indicator;
 missing and unknown intervals are not presented as stationary activity.
 The activity display does not supply glucose readings or therapy inputs.
 
+Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
+History icons remain 40×40 pixels with a two-pixel gap.
+
 IOB and COB use the same typography as the glucose delta and age pills
 respectively. The current activity group prefers a column beside the icon
 and tries a single row when the column would cover a forecast. Overlap

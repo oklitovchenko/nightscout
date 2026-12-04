@@ -351,13 +351,13 @@ a, a:visited, a:link {
 .activity-cloud-icon {
   display: block;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 80px;
+  height: 80px;
   pointer-events: auto;
 }
 
 .activity-cloud-icon.activity-cloud-wide-icon {
-  width: 72px;
+  width: 144px;
 }
 
 .activity-cloud-overlap .activity-cloud-icon {
