@@ -7,17 +7,33 @@ by monotone interpolation.
 The first and last readings stay unchanged, including the live endpoint.
 Sparse five-minute readings therefore retain their original values.
 This display filter reduces minute-to-minute jaggedness; it can soften
-short excursions. Colors and the warning halo still follow raw readings.
+short excursions. Curve colors and the warning halo follow the displayed
+values; current readings, alarms and tooltips retain measured values.
 Gaps longer than ten minutes, invalid values,
 and sensor-error values below 39 mg/dL break the line. An isolated reading
 remains a point rather than disappearing.
 
-The gradient follows time along the curve and uses the existing theme colors.
-HSL intermediate stops keep transitions bright through yellow rather than
-blending green and red into a dark RGB midpoint. The default theme therefore
-remains gray; Colors uses green, yellow and red according to the configured
-thresholds. A soft halo behind the main line highlights readings outside
-the target range. It shares the gradient and is clipped to the plot.
+The gradient follows time along the curve using the existing theme colors.
+Transitions are centered on threshold crossings of the rendered monotone
+curve in the active chart scale. Each fade spans at most
+fifteen seconds on either side and shrinks for shorter color runs. Full
+yellow therefore remains between transitions, including jumps across two
+thresholds. HSL intermediate stops keep transitions bright.
+In the Colors theme, transitions into red finish at the threshold crossing;
+transitions out begin there. Even short very low or very high excursions
+therefore retain their full red interval. At wide time ranges, a short
+excursion can still occupy less than one pixel; zoom in to inspect it.
+The Colors theme uses red below 3 mmol/L, orange from there to the lower
+target, and green inside the target range. Above the upper target it uses
+yellow until +2 mmol/L, orange from +2 through +4 mmol/L, and red above +4.
+These display bands do not diagnose severe hypoglycemia or ketoacidosis;
+the latter cannot be determined from glucose alone.
+The offsets use the existing mg/dL conversion constant,
+independently of display units. This applies to both glucose charts;
+alarm thresholds and treatment data are unchanged. Default remains gray,
+and the colorblind-friendly theme retains its existing palette.
+A soft halo behind the main line highlights readings outside the target
+range. It shares the gradient and is clipped to the plot.
 
 Meter readings, raw readings, treatments and forecasts retain their markers.
 Hovering near the main line shows the nearest original reading. The overview

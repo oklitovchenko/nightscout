@@ -19,6 +19,18 @@ describe('three-minute display smoothing', function () {
     assert.equal(result[1].color, data[1].color);
   });
 
+  it('discards cached unit conversions only on averaged display copies', () => {
+    const data = readings([100, 160, 100]);
+    data[1].scaled = 8.9;
+    data[1].mmol = 8.9;
+    const result = smooth(data);
+    assert.equal(result[1].mgdl, 120);
+    assert.equal(result[1].scaled, undefined);
+    assert.equal(result[1].mmol, undefined);
+    assert.equal(data[1].scaled, 8.9);
+    assert.equal(data[1].mgdl, 160);
+  });
+
   it('uses timestamps rather than a fixed sample count', () => {
     const data = readings([100, 160, 100, 120]);
     data[2].mills = 5 * minute;

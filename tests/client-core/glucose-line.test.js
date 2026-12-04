@@ -16,6 +16,7 @@ describe('smooth glucose lines', function () {
     env = createSecureDOM('<!doctype html><html><body></body></html>');
     state = installDomGlobals(env);
     client = makeChart(d3, env.window);
+    client.settings.theme = 'colors';
     line = makeLine(client, d3);
   });
   afterEach(function () { restoreDomGlobals(state); });
@@ -107,7 +108,7 @@ describe('smooth glucose lines', function () {
     client.entries = [entry(-5, 100, '#4cff00'), entry(0, 300, 'red')];
     draw(() => {});
     const middle = nodes('.color stop').find(n =>
-      +n.getAttribute('offset') === 0.5);
+      n.getAttribute('stop-color') === 'yellow');
     const color = d3.rgb(middle.getAttribute('stop-color'));
     assert.ok(color.r > 200 && color.g > 200 && color.b < 10);
     const gradient = nodes('linearGradient.color')[0];
