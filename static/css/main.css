@@ -323,13 +323,9 @@ a, a:visited, a:link {
   display: flex;
   align-items: center;
   width: max-content;
-  padding: 4px;
-  border: 1px solid #808080;
-  border-radius: 12px;
   color: #fff;
-  background: rgba(22, 22, 22, 0.94);
-  font-size: 16px;
-  line-height: 1.15;
+  font-size: 20px;
+  line-height: 23px;
   pointer-events: none;
 }
 
@@ -339,11 +335,22 @@ a, a:visited, a:link {
 
 .activity-cloud-pills {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.activity-cloud-row .activity-cloud-pills {
+  flex-direction: row;
   align-items: center;
+}
+
+.activity-cloud-row .pill.iob:not(.hidden) {
+  margin-right: 4px;
 }
 
 .activity-cloud-icon {
   display: block;
+  flex: none;
   width: 40px;
   height: 40px;
   pointer-events: auto;
@@ -353,37 +360,22 @@ a, a:visited, a:link {
   width: 72px;
 }
 
+.activity-cloud-overlap .activity-cloud-icon {
+  filter: drop-shadow(0 0 3px black);
+}
+
 .activity-cloud-icon:not([hidden]) + .activity-cloud-pills:not(:empty) {
   margin-left: 4px;
 }
 
 .activity-cloud .pill {
-  margin: 0;
+  margin: 2px 0;
   opacity: 1;
   pointer-events: auto;
 }
 
-.activity-cloud-pills .pill + .pill {
-  margin-left: 4px;
-}
-
-.activity-cloud-stack, .activity-cloud-stack .activity-cloud-pills {
-  flex-direction: column;
-}
-
-.activity-cloud-stack .activity-cloud-icon:not([hidden]) +
-  .activity-cloud-pills:not(:empty) {
-  margin-top: 4px;
-  margin-left: 0;
-}
-
-.activity-cloud-stack .activity-cloud-pills .pill + .pill {
-  margin-top: 4px;
-  margin-left: 0;
-}
-
-.activity-cloud-compact {
-  font-size: 13px;
+.activity-cloud .pill.iob {
+  order: -1;
 }
 
 #silenceBtn, #viewMenu {

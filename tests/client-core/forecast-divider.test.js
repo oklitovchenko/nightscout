@@ -22,7 +22,7 @@ describe('forecast time projection', () => {
       for (const hours of [2, 12, 48]) {
         client.focusRangeMS = hours * 60 * MINUTE;
         chart.update(false);
-        assert.equal(+chart.focus.select('.now-line').attr('x1'), 585);
+        assert.equal(+chart.focus.select('.now-line').attr('x1'), 730);
         const future = client.now + 30 * MINUTE;
         assert.equal(+chart.xScale.invert(chart.xScale(future)), future);
         assert.equal(chart.xScaleBasals(future), chart.xScale(future));
@@ -35,7 +35,7 @@ describe('forecast time projection', () => {
       assert.equal(chart.focus.select('clipPath.plot-clip rect').attr('width'),
         '900');
       assert.ok(chart.focus.selectAll('.forecast-dot').nodes().some(node =>
-        +node.getAttribute('cx') > 585));
+        +node.getAttribute('cx') > 730));
     } finally { restoreDomGlobals(state); }
   });
 });

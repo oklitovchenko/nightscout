@@ -13,6 +13,9 @@ Expired, disabled or unauthorized current states clear the live indicator;
 missing and unknown intervals are not presented as stationary activity.
 The activity display does not supply glucose readings or therapy inputs.
 
-Current activity, IOB and COB captions fit the forecast area and locally
-subdue the forecast beneath their text. The forecast divider stays at 65%
-of the main plot when forecasts are present, including after zoom changes.
+IOB and COB use the same typography as the glucose delta and age pills
+respectively. The current activity group prefers a column beside the icon
+and tries a single row when the column would cover a forecast. Overlap
+is the fallback when neither layout fits away from forecast marks.
+The forecast area reserves room for the chosen layout and its axis.
+The rest of the main plot is available for history.

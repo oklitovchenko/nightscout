@@ -8,7 +8,7 @@ const { installDomGlobals, restoreDomGlobals } =
 const makeChart = require('../fixtures/d3-chart');
 const pluginBase = require('../../lib/plugins/pluginbase');
 const { createFeed } = require('../../lib/client/phone-activity');
-const { historyViewport, position } =
+const { historyViewport, planCurrent, position } =
   require('../../lib/client/phone-activity-chart');
 
 const MINUTE = 60000;
@@ -318,10 +318,7 @@ describe('phone activity on the chart', function () {
     });
     show(iob, '1.25U');
     show(cob, '16g');
-    cloud.getBoundingClientRect = () => {
-      const stacked = cloud.classList.contains('activity-cloud-stack');
-      return stacked ? { width: 76, height: 70 } : { width: 160, height: 32 };
-    };
+    cloud.getBoundingClientRect = () => ({ width: 165, height: 68 });
     return { cloud, iob, pills, show };
   }
 
@@ -365,7 +362,43 @@ describe('phone activity on the chart', function () {
     assert.equal(position(crowded, 400, 100, 100, 10), null);
   });
 
-  it('anchors the divider and stacks the real pills on small screens', () => {
+  it('keeps forecast mark edges clear of the badge', () => {
+    const spot = position([[{ x: 149, y: 169 }]],
+      300, 200, 40, 100, 40, true);
+    assert.equal(spot.x, 108);
+    assert.ok(spot.y + 20 < 166);
+  });
+
+  it('uses a single row above the forecast before allowing overlap', () => {
+    const chart = {
+      xScale: d3.scaleTime().domain([0, 100, 200]),
+      yScale: value => value,
+      focusHeight: 154
+    };
+    const client = { sbx: { scaleEntry: point => point.y } };
+    const layouts = [{ row: false, width: 120, height: 70 },
+      { row: true, width: 220, height: 40 }];
+    const forecast = levels => () => levels.flatMap(y =>
+      [100, 200].map(mills => ({ mills, y, forecastType: y })));
+    chart.getForecastData = forecast([65, 99, 130]);
+    const row = planCurrent(layouts, chart, client, 100, 400, true);
+    assert.equal(row.layout.row, true);
+    assert.equal(row.forecastWidth, 261);
+    assert.ok(row.placement.y + row.layout.height / 2 < 65);
+
+    chart.focusHeight = 230;
+    const column = planCurrent(layouts, chart, client, 100, 400, true);
+    assert.equal(column.layout.row, false);
+    assert.equal(column.forecastWidth, 170);
+
+    chart.focusHeight = 100;
+    chart.getForecastData = forecast([17, 39, 61, 83]);
+    const fallback = planCurrent(layouts, chart, client, 100, 400, true);
+    assert.equal(fallback.overlaps, true);
+    assert.equal(fallback.layout.row, false);
+  });
+
+  it('anchors the divider and keeps the pills in view on small screens', () => {
     const env = createSecureDOM('<!doctype html><html><body></body></html>');
     const state = installDomGlobals(env);
     try {
@@ -382,13 +415,22 @@ describe('phone activity on the chart', function () {
         history: () => null, setHistoryWindow: () => {}
       };
       const { cloud, pills } = mountPills(env, client);
+      env.document.body.insertAdjacentHTML('beforeend',
+        '<div class="primary">' +
+        '<span class="pill delta" ' +
+        'style="font-size: 24px; line-height: 29px"></span>' +
+        '<span class="pill timeago" ' +
+        'style="font-size: 20px; line-height: 23px"></span></div>');
+      const detail = env.document.querySelector('.primary .delta');
+      const iob = pills.find('.iob')[0];
+      const cob = pills.find('.cob')[0];
       const overview = chart.xScale2(client.now - HOUR);
       const future = client.now + 30 * MINUTE;
       for (const hours of [2, 12, 48]) {
         client.focusRangeMS = hours * HOUR;
         chart.update(false);
         const divider = +chart.focus.select('.now-line').attr('x1');
-        assert.equal(divider, 585);
+        assert.equal(divider, 694);
         assert.equal(chart.xScale2(client.now - HOUR), overview);
         assert.equal(+chart.xScale.invert(chart.xScale(future)), future);
         assert.equal(chart.xScaleBasals(future), chart.xScale(future));
@@ -406,15 +448,23 @@ describe('phone activity on the chart', function () {
       assert.equal(chart.focus.select('clipPath.plot-clip rect').attr('width'),
         '900');
       assert.ok(chart.focus.selectAll('.forecast-dot').nodes().some(node =>
-        +node.getAttribute('cx') > 585));
+        +node.getAttribute('cx') > 694));
 
       assert.equal(cloud.hidden, false);
-      assert.equal(cloud.classList.contains('activity-cloud-stack'), false);
+      assert.equal(iob.style.fontSize, '24px');
+      assert.equal(iob.style.lineHeight, '29px');
+      assert.equal(cob.style.fontSize, '20px');
+      assert.equal(cob.style.lineHeight, '23px');
       client.layout.width = 390;
+      detail.style.fontSize = '14px';
+      detail.style.lineHeight = '17px';
       chart.update(false);
-      assert.equal(cloud.classList.contains('activity-cloud-stack'), true);
+      assert.equal(iob.style.fontSize, '14px');
+      assert.equal(iob.style.lineHeight, '17px');
+      assert.ok(parseFloat(cloud.style.left) + 165 <= 390);
+      assert.ok(parseFloat(cloud.style.top) + 68 <= chart.focusHeight);
       assert.equal(pills.find('.iob em').text(), '1.25U');
-      assert.equal(+chart.focus.select('.now-line').attr('x1'), 253.5);
+      assert.equal(+chart.focus.select('.now-line').attr('x1'), 184);
     } finally {
       restoreDomGlobals(state);
     }
