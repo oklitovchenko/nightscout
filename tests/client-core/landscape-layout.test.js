@@ -41,6 +41,21 @@ describe('bounded landscape summary', function () {
     });
     const timeago = env.document.createElement('span');
     timeago.className = 'pill timeago'; parent.appendChild(timeago);
+    const delta = env.document.createElement('span');
+    delta.className = 'pill delta'; parent.appendChild(delta);
+    let detailWidth = 6;
+    [delta, timeago].forEach(pill => {
+      Object.defineProperty(pill, 'scrollWidth', {
+        get: () => detailWidth * font('--glucose-detail-font')
+      });
+    });
+    fit(root);
+    assert.ok(font('--glucose-detail-font') > font('--detail-font'));
+    assert.ok(delta.scrollWidth + timeago.scrollWidth + 12 <= 370);
+    detailWidth = 20;
+    fit(root);
+    assert.ok(delta.scrollWidth + timeago.scrollWidth + 12 <= 370);
+    detailWidth = 6;
     fit(root);
     assert.equal(timeago.style.left, '');
     assert.ok(font('--reading-font') > 120);
@@ -70,5 +85,6 @@ describe('bounded landscape summary', function () {
     fit(root);
     pills.forEach(pill => assert.equal(pill.style.left, ''));
     assert.equal(root.style.getPropertyValue('--reading-font'), '');
+    assert.equal(root.style.getPropertyValue('--glucose-detail-font'), '');
   });
 });

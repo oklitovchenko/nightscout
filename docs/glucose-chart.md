@@ -75,7 +75,9 @@ pills wrap into a narrower column using the full summary height, including
 the space between the reading details and chart. Clock and glucose grow
 to their available width and height. Pills shrink to the central area;
 extra-long content scales down without extending into the plot. The time
-range stays under the clock, with delta and reading age under glucose.
+range stays under the clock. Larger delta and reading-age pills share a
+row under glucose, fitting their combined width without changing the
+range-control font.
 Central status pills use reduced opacity to keep attention on the clock
 and glucose at night; delta and reading age retain their full intensity.
 Existing plugin DOM nodes and event handlers remain in place. Portrait

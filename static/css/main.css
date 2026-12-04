@@ -921,7 +921,7 @@ a, a:visited, a:link {
     grid-column: 4;
     grid-row: 2;
     margin: 0 2px;
-    font-size: var(--detail-font, 14px);
+    font-size: var(--glucose-detail-font, 20px);
     line-height: 1.2;
   }
 
