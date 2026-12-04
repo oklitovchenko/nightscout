@@ -121,3 +121,7 @@ The overview reuses its geometry when entry coordinates, colors, thresholds,
 scale domains and ranges, plot height and context element are unchanged.
 Range highlighting still updates on every call. Status ingestion, forecasts,
 plugins, alarms and the focus chart retain their normal update paths.
+
+When forecast points are visible, the focus time scale keeps the current
+or historical divider at 65% of plot width. Basals, labels, glucose colors
+and masks use that same projection; the overview keeps its own time scale.

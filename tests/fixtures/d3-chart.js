@@ -21,7 +21,9 @@ module.exports = function (d3, window, units, layout) {
     browserUtils: {closeLastOpenedDrawer: () => {}},
     loadRetroIfNeeded: () => {},
     brushed: () => {
-      if (client.chart) client.chart.xScale.domain(client.chart.createAdjustedRange());
+      if (client.chart && client.chart.xScale.range().length === 2) {
+        client.chart.xScale.domain(client.chart.createAdjustedRange());
+      }
     }
   };
   window.document.body.innerHTML = '<div style="width:900px"><div><div id="tooltip"></div></div></div><div id="chartContainer"></div>';
