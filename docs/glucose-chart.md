@@ -42,6 +42,9 @@ a mask on the history layer. Its black background and half-opacity
 colors and labels keep it quieter than the main chart in both orientations.
 The SVG renderer sets its own black fill and dimming, so inherited page
 colors or unavailable overview stylesheet rules cannot turn it white.
+The main page declares its supported color schemes so Android WebView
+can honor page styling instead of algorithmically recoloring the SVG.
+The declaration is page-scoped; other application pages are unchanged.
 Changing units or scale redraws the same filtered line. Smoothing does not
 modify stored data, current glucose, deltas, alarms, forecast points or
 treatment anchors.
