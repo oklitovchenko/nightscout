@@ -26,7 +26,15 @@ module.exports = function (d3, window, units, layout) {
       }
     }
   };
-  window.document.body.innerHTML = '<div style="width:900px"><div><div id="tooltip"></div></div></div><div id="chartContainer"></div>';
+  window.document.body.innerHTML = `
+    <div style="width:900px"><div><div id="tooltip"></div></div></div>
+    <div class="majorPills"></div><div class="minorPills"></div>
+    <div id="chartContainer">
+      <div class="activity-cloud activity-badge" hidden>
+        <img class="activity-cloud-icon" alt="" hidden>
+        <div class="activity-cloud-pills"></div>
+      </div>
+    </div>`;
   // layout.width: the container width the next update() measures (default 900)
   client.layout = layout || {width: 900};
   window.document.querySelector('#chartContainer').getBoundingClientRect = () => ({width: client.layout.width, height: 600});

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+  width="24" height="24" viewBox="0 0 24 24"
+  fill="none" stroke="#fff" stroke-width="2"
+  stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(0 -3)">
+    <path d="M3 6m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0
+      0 1 -2 -2z" />
+    <path d="M20 11v2" />
+    <path d="M7 12h-.01" />
+  </g>
+  <g transform="translate(0 9)">
+    <path d="M5 12l14 0" />
+  </g>
+  <path d="M6 21v2M18 21v2" />
+</svg>

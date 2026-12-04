@@ -6,8 +6,10 @@ const { createSecureDOM } = require('../fixtures/secure-jsdom');
 const { installDomGlobals, restoreDomGlobals } =
   require('../fixtures/dom-globals');
 const makeChart = require('../fixtures/d3-chart');
-const { createFeed, summarize } = require('../../lib/client/phone-activity');
-const { position } = require('../../lib/client/phone-activity-chart');
+const pluginBase = require('../../lib/plugins/pluginbase');
+const { createFeed } = require('../../lib/client/phone-activity');
+const { historyViewport, position } =
+  require('../../lib/client/phone-activity-chart');
 
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
@@ -28,17 +30,24 @@ function fakeRequests () {
   return { sent, request };
 }
 
-function respondHistory (xhr, now, slots = []) {
-  const { from, to } = xhr.data;
-  xhr.resolve({ schemaVersion: 1, from, to, slots,
-    coverage: { from: Math.max(from, now - 48 * HOUR),
-      to: Math.min(to, now) } });
+function respondHistory (xhr, kinds) {
+  const edges = xhr.data.edges.split(',').map(Number);
+  xhr.resolve({ schemaVersion: 1, coverage: { from: edges[0], to: edges.at(-1) },
+    bins: kinds.map((kind, index) => ({ kind, start: edges[index],
+      end: edges[index + 1] })) });
 }
+
+const afterLayout = () => new Promise(resolve => setTimeout(resolve, 175));
 
 describe('phone activity feed', function () {
   let now, visible, sent, feed;
   const credentials = { Authorization: 'Bearer synthetic-test-jwt' };
   const unavailable = {schemaVersion: 1, status: 'unavailable', current: null};
+  const observed = (kind, measuredAt) => ({
+    schemaVersion: 1,
+    status: kind === 'unknown' ? 'unknown' : 'available',
+    current: { kind, measuredAt, validUntil: measuredAt + 30000 }
+  });
 
   beforeEach(function () {
     now = NOW;
@@ -49,7 +58,9 @@ describe('phone activity feed', function () {
   });
   afterEach(function () { feed.sync(null); });
 
-  it('reads 48 hours through a single private request at a time', () => {
+  it('requests server summaries for the exact visible cells', async () => {
+    const edges = [now - 48 * HOUR, now - 3 * HOUR, now];
+    feed.setHistoryWindow(edges);
     feed.sync(null);
     assert.equal(sent.length, 0);
     feed.sync(credentials);
@@ -57,90 +68,222 @@ describe('phone activity feed', function () {
     assert.ok(sent[0].url.endsWith('/current'));
     assert.equal(sent[0].data, undefined);
     sent[0].resolve(unavailable);
-
-    const seen = [];
-    for (let i = 1; i < sent.length; i++) {
-      assert.equal(sent.length, i + 1);
-      assert.ok(sent[i].url.endsWith('/history'));
-      assert.equal(sent[i].headers, credentials);
-      assert.equal(sent[i].data.to - sent[i].data.from, 3 * HOUR);
-      if (seen.length) assert.equal(sent[i].data.to, seen.at(-1).from);
-      seen.push(sent[i].data);
-      respondHistory(sent[i], now);
-    }
-    assert.equal(seen.length, 17);
-    assert.ok(seen[0].to >= now);
-    assert.ok(seen.at(-1).from <= now - 48 * HOUR);
-    feed.sync(credentials);
-    assert.equal(sent.length, 18);
+    await afterLayout();
+    assert.ok(sent[1].url.endsWith('/summary'));
+    assert.equal(sent[1].headers, credentials);
+    assert.deepStrictEqual(sent[1].data, { edges: edges.join(',') });
+    respondHistory(sent[1], [null, 'walk_irregular']);
+    assert.deepStrictEqual(feed.history(), [{
+      index: 1, start: edges[1], end: edges[2], kind: 'walk_irregular'
+    }]);
+    assert.equal(feed.hasHistory(), true);
+    feed.setHistoryWindow([...edges]);
+    await afterLayout();
+    assert.equal(sent.length, 2);
   });
 
-  it('clips slots to coverage and leaves missing time empty', () => {
+  it('discards a pending response when the visible cells change', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
     feed.sync(credentials);
     sent[0].resolve(unavailable);
-    const from = sent[1].data.from;
-    respondHistory(sent[1], now, [
-      { start: from - 5000, end: from + 5000, kind: 'walk' },
-      { start: from + 10000, end: from + 15000, kind: 'unknown' },
-      { start: from + 15000, end: from + 20000, kind: 'unknown' },
-      { start: now - 1000, end: now + 4000, kind: 'run' }
-    ]);
-    assert.deepStrictEqual(feed.slots(), [
-      { start: from, end: from + 5000, kind: 'walk' },
-      { start: from + 10000, end: from + 20000, kind: 'unknown' },
-      { start: now - 1000, end: now, kind: 'run' }
-    ]);
+    await afterLayout();
+    feed.setHistoryWindow([now - 2 * HOUR, now - HOUR, now]);
+    assert.equal(sent[1].aborted, true);
+    respondHistory(sent[1], ['walk']);
+    assert.equal(feed.history(), null);
+    feed.setHistoryWindow([now - 3 * HOUR, now - HOUR, now]);
+    await afterLayout();
+    assert.equal(sent.length, 3);
+    respondHistory(sent[2], ['mixed', null]);
+    assert.deepStrictEqual(feed.history().map(bin => bin.kind), ['mixed']);
   });
 
-  it('expires current movement and clears history on access loss', () => {
+  it('keeps the original live intervals visible during a small time shift',
+    async () => {
+      const start = now - HOUR;
+      const end = now;
+      feed.setHistoryWindow([start, end], true);
+      feed.sync(credentials);
+      sent[0].resolve(unavailable);
+      await afterLayout();
+      respondHistory(sent[1], ['stationary']);
+      feed.setHistoryWindow([start + 5000, end + 5000], true);
+      assert.deepStrictEqual(feed.history(), [{
+        index: 0, start, end, kind: 'stationary'
+      }]);
+      feed.setHistoryWindow([start - HOUR, end], true);
+      assert.equal(feed.history(), null);
+    });
+
+  it('clears movement and history immediately on access loss', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
     feed.sync(credentials);
-    sent[0].resolve({ schemaVersion: 1, status: 'available',
-      current: { kind: 'phone_resting', validUntil: now + 25000 } });
-    assert.equal(feed.current(now + 24999), 'phone_resting');
-    assert.equal(feed.current(now + 25000), null);
-    respondHistory(sent[1], now, [
-      { start: now - 5000, end: now, kind: 'walk' }
-    ]);
+    sent[0].resolve(observed('phone_resting', now - 5000));
+    assert.equal(feed.current(), 'phone_resting');
+    await afterLayout();
+    respondHistory(sent[1], ['walk']);
+    feed.setHistoryWindow([now - 2 * HOUR, now]);
+    await afterLayout();
+    sent[2].reject({ status: 401 });
+    assert.equal(feed.current(), null);
+    assert.equal(feed.history(), null);
+    assert.equal(feed.hasHistory(), false);
+    respondHistory(sent[2], ['run']);
+    assert.equal(feed.history(), null);
+    feed.sync(credentials);
+    assert.equal(sent.length, 3);
+  });
+
+  it('keeps activity until a minute has elapsed since the measurement', () => {
+    const measuredAt = now - 5000;
+    feed.sync(credentials);
+    sent[0].resolve(observed('walk', measuredAt));
     now += 20000;
     feed.sync(credentials);
-    sent[3].reject({ status: 401 });
-    assert.equal(feed.current(now), null);
-    assert.deepStrictEqual(feed.slots(), []);
-    assert.equal(sent[2].aborted, true);
-    respondHistory(sent[2], now);
-    assert.deepStrictEqual(feed.slots(), []);
+    sent[1].resolve({ schemaVersion: 1, status: 'stale', current: null });
+    now += 20000;
     feed.sync(credentials);
-    assert.equal(sent.length, 4);
+    sent[2].resolve({ schemaVersion: 1, status: 'unknown', current: null });
+    now = measuredAt + MINUTE - 1;
+    assert.equal(feed.current(), 'walk');
+    now++;
+    assert.equal(feed.current(), 'disconnected');
+    now += 5000;
+    feed.sync(credentials);
+    sent[3].resolve(observed('run', now - 1000));
+    assert.equal(feed.current(), 'run');
   });
 
-  it('pauses while hidden and skips a temporarily failed page', () => {
+  it('rejects older evidence and keeps the deadline on a repeated sample',
+    () => {
+      const requests = fakeRequests();
+      const measuredAt = now - 10000;
+      let elapsed = 0;
+      feed = createFeed(requests.request, () => {}, () => true, () => now,
+        () => elapsed);
+      feed.sync(credentials);
+      requests.sent[0].resolve(observed('walk', measuredAt));
+      now -= 2 * MINUTE;
+      elapsed = 20000;
+      feed.sync(credentials);
+      requests.sent[1].resolve(observed('walk', measuredAt));
+      elapsed = 40000;
+      feed.sync(credentials);
+      requests.sent[2].resolve(observed('run', measuredAt - 5000));
+      elapsed = 49999;
+      assert.equal(feed.current(), 'walk');
+      elapsed++;
+      assert.equal(feed.current(), 'disconnected');
+    });
+
+  it('keeps fresh unknown observations distinct from disconnection', () => {
+    feed.sync(credentials);
+    sent[0].resolve(observed('walk', now - 5000));
+    now += 20000;
+    feed.sync(credentials);
+    const measuredAt = now - 1000;
+    sent[1].resolve(observed('unknown', measuredAt));
+    assert.equal(feed.current(), 'unknown');
+    now = measuredAt + MINUTE - 1;
+    assert.equal(feed.current(), 'unknown');
+    now++;
+    assert.equal(feed.current(), 'disconnected');
+  });
+
+  it('keeps the connection indicator hidden while the API is unavailable',
+    () => {
+    feed.sync(credentials);
+    sent[0].reject({ status: 404 });
+    now += 5 * MINUTE;
+    assert.equal(feed.current(), null);
+    feed.sync(credentials);
+    sent[1].resolve(unavailable);
+    now += MINUTE - 1;
+    assert.equal(feed.current(), null);
+    now++;
+    assert.equal(feed.current(), 'disconnected');
+    feed.sync(null);
+    assert.equal(feed.current(), null);
+  });
+
+  it('signals lost connection during initial 503s and timeouts', () => {
+    feed.sync(credentials);
+    sent[0].reject({ status: 503 });
+    now += 20000;
+    feed.sync(credentials);
+    sent[1].reject({ status: 0 });
+    now += 39999;
+    assert.equal(feed.current(), null);
+    now++;
+    assert.equal(feed.current(), 'disconnected');
+    feed.sync(credentials);
+    sent[2].resolve(observed('run', now - 1000));
+    assert.equal(feed.current(), 'run');
+  });
+
+  it('redraws the disconnected glyph at expiry without another poll', () => {
+    const setTimeout = global.setTimeout;
+    const clearTimeout = global.clearTimeout;
+    let timeout, calls = 0;
+    global.setTimeout = (callback, ms) => { timeout = { callback, ms }; };
+    global.clearTimeout = () => { timeout = null; };
+    try {
+      const requests = fakeRequests();
+      feed = createFeed(requests.request, () => { calls++; }, () => true,
+        () => now);
+      feed.sync(credentials);
+      const measuredAt = now - 15000;
+      requests.sent[0].resolve(observed('walk', measuredAt));
+      const before = calls;
+      assert.equal(timeout.ms, 45000);
+      now = measuredAt + MINUTE;
+      timeout.callback();
+      assert.equal(calls, before + 1);
+      assert.equal(feed.current(), 'disconnected');
+    } finally {
+      feed.sync(null);
+      global.setTimeout = setTimeout;
+      global.clearTimeout = clearTimeout;
+    }
+  });
+
+  it('waits for visibility and retries a temporarily failed summary', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
     feed.sync(credentials);
     sent[0].resolve(unavailable);
     visible = false;
-    respondHistory(sent[1], now);
-    assert.equal(sent.length, 2);
+    await afterLayout();
+    assert.equal(sent.length, 1);
     visible = true;
     feed.sync(credentials);
-    assert.equal(sent.length, 3);
-    sent[2].reject({ status: 503 });
+    await afterLayout();
+    assert.equal(sent.length, 2);
+    sent[1].reject({ status: 503 });
     feed.sync(credentials);
-    assert.equal(sent[3].data.to, sent[2].data.from);
-  });
-
-  it('removes cached history as soon as reporting is disabled', () => {
-    feed.sync(credentials);
-    sent[0].resolve(unavailable);
-    respondHistory(sent[1], now, [
-      { start: now - 5000, end: now, kind: 'run' }
-    ]);
-    assert.equal(feed.slots().length, 1);
+    assert.equal(sent.length, 2);
     now += 20000;
     feed.sync(credentials);
-    sent[3].resolve({ schemaVersion: 1, status: 'disabled', current: null });
-    assert.equal(sent[2].aborted, true);
-    assert.deepStrictEqual(feed.slots(), []);
+    await afterLayout();
+    assert.deepStrictEqual(sent[3].data, sent[1].data);
+  });
+
+  it('removes cached history as soon as reporting is disabled', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
     feed.sync(credentials);
-    assert.equal(sent.length, 4);
+    sent[0].resolve(observed('walk', now - 5000));
+    await afterLayout();
+    respondHistory(sent[1], ['run']);
+    assert.equal(feed.history().length, 1);
+    now += 20000;
+    feed.sync(credentials);
+    sent[2].resolve({ schemaVersion: 1, status: 'disabled', current: null });
+    assert.equal(feed.history(), null);
+    assert.equal(feed.hasHistory(), false);
+    assert.equal(feed.current(), null);
+    feed.sync(credentials);
+    assert.equal(sent.length, 3);
+    now += MINUTE;
+    assert.equal(feed.current(), null);
   });
 
   it('polls by elapsed time after the local clock moves backwards', () => {
@@ -153,37 +296,62 @@ describe('phone activity feed', function () {
     now -= 2 * MINUTE;
     elapsed = 19999;
     feed.sync(credentials);
-    assert.equal(requests.sent.length, 2);
+    assert.equal(requests.sent.length, 1);
     elapsed = 24999;
     feed.sync(credentials);
-    assert.ok(requests.sent[2].url.endsWith('/current'));
+    assert.ok(requests.sent[1].url.endsWith('/current'));
   });
 });
 
 describe('phone activity on the chart', function () {
-  it('recalculates duration-weighted bins for the visible scale', () => {
+  function mountPills (env, client) {
+    const $ = env.window.$;
+    const cloud = env.document.querySelector('.activity-cloud');
+    const pills = $(cloud).find('.activity-cloud-pills');
+    const plugins = pluginBase($('.majorPills'), $('.minorPills'), $(), $(),
+      client.tooltip, null, value => value, pills);
+    const iob = { name: 'iob', pluginType: 'pill-major' };
+    const cob = { name: 'cob', pluginType: 'pill-minor' };
+    const show = (plugin, value) => plugins.updatePillText(plugin, {
+      label: plugin.name.toUpperCase(), value,
+      info: [{ label: 'Amount', value }]
+    });
+    show(iob, '1.25U');
+    show(cob, '16g');
+    cloud.getBoundingClientRect = () => {
+      const stacked = cloud.classList.contains('activity-cloud-stack');
+      return stacked ? { width: 76, height: 70 } : { width: 160, height: 32 };
+    };
+    return { cloud, iob, pills, show };
+  }
+
+  it('clips the requested window to the visible historical cutoff', () => {
     const from = NOW;
-    const spans = [
-      { start: from, end: from + MINUTE, kind: 'walk' },
-      { start: from + MINUTE, end: from + 2 * MINUTE, kind: 'run' },
-      { start: from + 3 * MINUTE, end: from + 4 * MINUTE, kind: 'unknown' }
-    ];
-    const scale = d3.scaleTime().domain([from, from + 4 * MINUTE]);
-    scale.range([0, 120]);
-    assert.deepStrictEqual(summarize(spans, scale, Infinity).map(d => d.kind),
-      ['walk', 'run', 'unknown']);
-    scale.range([0, 60]);
-    assert.deepStrictEqual(summarize(spans, scale, Infinity).map(d => d.kind),
-      ['mixed']);
-    assert.deepStrictEqual(summarize(spans.slice(0, 1), scale, Infinity), []);
-    scale.range([0, 120]);
-    assert.deepStrictEqual(summarize(spans, scale, from + MINUTE)
-      .map(d => d.kind), ['walk']);
     const split = d3.scaleTime()
       .domain([from, from + 4 * MINUTE, from + 2 * HOUR])
-      .range([0, 120, 200]);
-    assert.deepStrictEqual(summarize(spans, split, from + 4 * MINUTE)
-      .map(d => d.kind), ['walk', 'run', 'unknown']);
+      .range([0, 168, 280]);
+    assert.deepStrictEqual(historyViewport(split, from + 4 * MINUTE).edges,
+      [from, from + MINUTE, from + 2 * MINUTE, from + 3 * MINUTE,
+        from + 4 * MINUTE]);
+    assert.deepStrictEqual(historyViewport(split, from + MINUTE).edges,
+      [from, from + MINUTE]);
+  });
+
+  it('keeps two visual pixels between marks as each time window changes', () => {
+    const end = NOW;
+    const scale = d3.scaleTime().range([0, 649]);
+    for (const hours of [1, 3, 48]) {
+      scale.domain([end - hours * HOUR, end]);
+      const { edges, left } = historyViewport(scale, end);
+      assert.equal(edges.length, 16);
+      assert.equal(left, 19);
+      assert.equal(edges.at(-1), end);
+      assert.ok(Math.abs(edges[1] - edges[0] - hours * HOUR * 42 / 649) < 2);
+    }
+    scale.domain([end - 56 * HOUR, end]).range([0, 16000]);
+    const wide = historyViewport(scale, end);
+    assert.equal(wide.edges.length, 193);
+    assert.ok(end - wide.edges[0] <= 48 * HOUR);
   });
 
   it('uses the gap between forecasts when the pills fit', () => {
@@ -197,7 +365,7 @@ describe('phone activity on the chart', function () {
     assert.equal(position(crowded, 400, 100, 100, 10), null);
   });
 
-  it('anchors the divider across zooms and scales the live text to fit', () => {
+  it('anchors the divider and stacks the real pills on small screens', () => {
     const env = createSecureDOM('<!doctype html><html><body></body></html>');
     const state = installDomGlobals(env);
     try {
@@ -209,10 +377,11 @@ describe('phone activity on the chart', function () {
           mills: client.now + j * 10 * MINUTE,
           mgdl: i ? 140 + j : 140 - j, type: 'forecast', forecastType
         })));
-      client.phoneActivity = { current: () => 'walk', slots: () => [] };
-      env.document.body.insertAdjacentHTML('afterbegin',
-        '<span class="pill iob"><label>IOB</label><em>1.25U</em></span>' +
-        '<span class="pill cob"><label>COB</label><em>16g</em></span>');
+      client.phoneActivity = {
+        current: () => 'walk', hasHistory: () => false,
+        history: () => null, setHistoryWindow: () => {}
+      };
+      const { cloud, pills } = mountPills(env, client);
       const overview = chart.xScale2(client.now - HOUR);
       const future = client.now + 30 * MINUTE;
       for (const hours of [2, 12, 48]) {
@@ -239,17 +408,13 @@ describe('phone activity on the chart', function () {
       assert.ok(chart.focus.selectAll('.forecast-dot').nodes().some(node =>
         +node.getAttribute('cx') > 585));
 
-      const pill = '.activity-pills g:nth-child(2) text';
-      const text = () => env.document.querySelector(pill);
-      const wide = +text().getAttribute('font-size');
-      assert.ok(wide > 12);
+      assert.equal(cloud.hidden, false);
+      assert.equal(cloud.classList.contains('activity-cloud-stack'), false);
       client.layout.width = 390;
       chart.update(false);
-      assert.ok(+text().getAttribute('font-size') < wide);
-      assert.equal(text().textContent, 'IOB 1.25U');
+      assert.equal(cloud.classList.contains('activity-cloud-stack'), true);
+      assert.equal(pills.find('.iob em').text(), '1.25U');
       assert.equal(+chart.focus.select('.now-line').attr('x1'), 253.5);
-      assert.equal(env.document.querySelector('.activity-pills rect')
-        .getAttribute('fill-opacity'), '0.9');
     } finally {
       restoreDomGlobals(state);
     }
@@ -263,22 +428,28 @@ describe('phone activity on the chart', function () {
       const { chart } = client;
       const overview = env.document.querySelector('.chart-context');
       const before = chart.contextHeight;
-      let overviewEnd = client.now;
+      const initialNow = client.now;
+      let overviewEnd = initialNow;
       client.dataExtent = () => [new Date(overviewEnd - 48 * HOUR),
         new Date(overviewEnd)];
-      const spans = [
-        { start: client.now - 48 * HOUR, end: client.now - 8 * HOUR,
-          kind: 'run' },
-        { start: client.now - 3 * HOUR, end: client.now, kind: 'walk' }
-      ];
-      client.phoneActivity = { current: () => 'walk', slots: () => spans };
-      env.document.body.insertAdjacentHTML('afterbegin',
-        '<span class="pill iob"><label>IOB</label><em>1U</em></span>' +
-        '<span class="pill cob"><label>COB</label><em>5g</em></span>');
+      let kind = 'walk';
+      let bins = [];
+      client.phoneActivity = {
+        current: () => kind, hasHistory: () => true, history: () => bins,
+        setHistoryWindow: edges => {
+          bins = (edges || []).slice(0, -1).map((start, index) => ({
+            index, start, end: edges[index + 1],
+            kind: start < initialNow - 8 * HOUR ? 'run' :
+              start >= initialNow ? 'transport' : 'walk'
+          }));
+        }
+      };
+      const { cloud, iob, pills, show } = mountPills(env, client);
+      const glyph = cloud.querySelector('.activity-cloud-icon');
       chart.refreshActivity();
       assert.ok(chart.contextHeight < before);
       assert.ok(overview.getAttribute('transform').includes(
-        String(chart.focusHeight + 40)));
+        String(chart.focusHeight + 60)));
       assert.equal(+chart.xScale2.domain()[1] - +chart.xScale2.domain()[0],
         48 * HOUR);
       const labels = selector => [...env.document.querySelectorAll(selector)]
@@ -286,30 +457,52 @@ describe('phone activity on the chart', function () {
       const focus = '.focus-activity [role="img"]';
       assert.ok(labels(focus).length);
       assert.ok(labels(focus).every(label => label.startsWith('Walking')));
+      const historyIcons = env.document.querySelectorAll(focus + ' image');
+      assert.ok(Array.from(historyIcons).every(image =>
+        image.getAttribute('height') === '40'));
+      const centers = Array.from(env.document.querySelectorAll(focus), node =>
+        Number(node.getAttribute('transform').match(/^translate\(([^,]+)/)[1]));
+      assert.equal(centers[1] - centers[0] - 40, 2);
+      assert.match(historyIcons[0].getAttributeNS(
+        'http://www.w3.org/1999/xlink', 'href'), /\/walk\.svg$/);
       assert.deepStrictEqual(labels('.context-activity g'), []);
       assert.equal(overview.querySelector('[role="img"]'), null);
-      assert.deepStrictEqual(labels('.activity-badge'),
-        ['Walking · IOB 1U · COB 5g']);
+      assert.equal(glyph.alt, 'Walking');
+      const iobNode = pills.find('.iob')[0];
+      for (const motion of [null, 'disconnected']) {
+        kind = motion;
+        chart.renderActivity();
+        assert.equal(cloud.hidden, false);
+        assert.equal(glyph.hidden, motion === null);
+        assert.equal(pills.find('.iob')[0], iobNode);
+        assert.equal(env.document.querySelectorAll('.pill.iob').length, 1);
+        assert.equal(env.document.querySelectorAll('.pill.cob').length, 1);
+      }
+      assert.equal(glyph.title, 'No activity connection');
+      assert.match(glyph.getAttribute('src'), /\/disconnected\.svg$/);
+      show(iob, '2U');
+      const hover = env.window.$.Event('mouseover', { pageX: 400, pageY: 200 });
+      pills.find('.iob').trigger(hover);
+      assert.equal(client.tooltip.text(), 'Amount 2U');
+      assert.equal(client.tooltip.style('display'), 'block');
+      pills.find('.iob').trigger('mouseout');
+      assert.equal(client.tooltip.style('display'), 'none');
       const range = [client.now - 18 * HOUR, client.now - 15 * HOUR];
       chart.theBrush.call(chart.brush.move, range.map(chart.xScale2));
-      chart.setForecastTime();
-      chart.xScale.domain(chart.createAdjustedRange());
-      chart.renderActivity();
-      assert.equal(labels('.activity-badge').length, 0);
+      chart.update(false);
+      assert.equal(glyph.hidden, true);
+      assert.equal(cloud.hidden, false);
       assert.ok(labels(focus).length);
       assert.ok(labels(focus).every(label => label.startsWith('Running')));
 
-      spans.push({ start: client.now, end: client.now + 2 * HOUR,
-        kind: 'transport' });
       overviewEnd += 2 * HOUR;
       chart.refreshActivity(true);
       assert.equal(+chart.xScale2.domain()[1], overviewEnd);
       assert.ok(Math.abs(+chart.createBrushedRange()[1] - range[1]) < 2);
       const live = [overviewEnd - client.focusRangeMS, overviewEnd];
+      client.now = overviewEnd;
       chart.theBrush.call(chart.brush.move, live.map(chart.xScale2));
-      chart.setForecastTime();
-      chart.xScale.domain(chart.createAdjustedRange());
-      chart.renderActivity();
+      chart.update(false);
       assert.ok(labels(focus).some(label => label.startsWith('In transport')));
       assert.deepStrictEqual(labels('.context-activity g'), []);
     } finally {

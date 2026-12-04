@@ -317,6 +317,75 @@ a, a:visited, a:link {
   padding: 0;
 }
 
+.activity-cloud {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  padding: 4px;
+  border: 1px solid #808080;
+  border-radius: 12px;
+  color: #fff;
+  background: rgba(22, 22, 22, 0.94);
+  font-size: 16px;
+  line-height: 1.15;
+  pointer-events: none;
+}
+
+.activity-cloud[hidden], .activity-cloud-icon[hidden] {
+  display: none;
+}
+
+.activity-cloud-pills {
+  display: flex;
+  align-items: center;
+}
+
+.activity-cloud-icon {
+  display: block;
+  width: 40px;
+  height: 40px;
+  pointer-events: auto;
+}
+
+.activity-cloud-icon.activity-cloud-wide-icon {
+  width: 72px;
+}
+
+.activity-cloud-icon:not([hidden]) + .activity-cloud-pills:not(:empty) {
+  margin-left: 4px;
+}
+
+.activity-cloud .pill {
+  margin: 0;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.activity-cloud-pills .pill + .pill {
+  margin-left: 4px;
+}
+
+.activity-cloud-stack, .activity-cloud-stack .activity-cloud-pills {
+  flex-direction: column;
+}
+
+.activity-cloud-stack .activity-cloud-icon:not([hidden]) +
+  .activity-cloud-pills:not(:empty) {
+  margin-top: 4px;
+  margin-left: 0;
+}
+
+.activity-cloud-stack .activity-cloud-pills .pill + .pill {
+  margin-top: 4px;
+  margin-left: 0;
+}
+
+.activity-cloud-compact {
+  font-size: 13px;
+}
+
 #silenceBtn, #viewMenu {
   z-index: 99;
   border-radius: 5px;
@@ -405,6 +474,8 @@ a, a:visited, a:link {
   left: 0;
   color: #444;
   position: absolute;
+  z-index: 2;
+  pointer-events: none;
   text-align: left;
   padding: 4px;
   font-size: 14px;
@@ -415,6 +486,12 @@ a, a:visited, a:link {
   float: right;
   min-width: 150px;
   max-width: 400px;
+}
+
+@media (max-width: 416px) {
+  .tooltip {
+    max-width: calc(100vw - 16px);
+  }
 }
 
 .alarms {
