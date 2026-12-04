@@ -146,7 +146,8 @@ function headless (benv, binding) {
         , io: {
           connect: function mockConnect ( ) {
             return {
-              on: function mockOn (event, callback) {
+              connected: true
+              , on: function mockOn (event, callback) {
                 if ('connect' === event && callback) {
                   callback();
                 }
