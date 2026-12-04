@@ -169,6 +169,82 @@ describe('smooth glucose lines', function () {
     assert.equal(nodes('.chart-context .sgv-selected').length, 0);
   });
 
+  it('reuses unchanged overview geometry while updating range and forecasts',
+    () => {
+      client.entries = [entry(-5, 100), entry(0, 110),
+        { ...entry(-2, 120), type: 'mbg' }];
+      client.chart.xScale2.domain([client.now - minute * 720,
+        client.now + minute * 60]);
+      client.renderer.addContextCircles();
+      const observer = new env.window.MutationObserver(() => {});
+      observer.observe(nodes('.chart-context')[0], {
+        attributes: true, childList: true, subtree: true
+      });
+      const before = nodes('.selection-clip rect')[0].getAttribute('width');
+      client.forecastTime = client.now + minute * 30;
+      client.renderer.addContextCircles();
+      const mutations = observer.takeRecords();
+      assert.ok(!mutations.some(m =>
+        m.target.matches('stop, linearGradient, circle') ||
+        [...m.addedNodes, ...m.removedNodes].some(n =>
+          n.nodeType === 1 && (n.matches('stop, linearGradient, circle') ||
+            n.querySelector('stop, linearGradient, circle')))));
+      assert.notEqual(nodes('.selection-clip rect')[0].getAttribute('width'),
+        before);
+      const forecast = { ...entry(10, 150), type: 'forecast' };
+      client.chart.getForecastData = () => [forecast];
+      client.renderer.addFocusCircles();
+      assert.strictEqual(d3.select(nodes('.forecast-dot')[0]).datum(),
+        forecast);
+      observer.disconnect();
+    });
+
+  it('invalidates overview geometry for data, palette, scales and plot size',
+    () => {
+      client.entries = [entry(-5, 100), entry(0, 110)];
+      client.renderer.addContextCircles();
+      const observer = new env.window.MutationObserver(() => {});
+      observer.observe(nodes('.chart-context')[0], {
+        attributes: true, childList: true, subtree: true
+      });
+      const changes = [
+        () => { client.entries[1].mgdl = 200; },
+        () => { client.settings.thresholds.bgTargetTop = 160; },
+        () => { client.settings.theme = 'default'; },
+        () => {
+          client.chart.xScale2.domain([client.now - minute, client.now]);
+        },
+        () => { client.chart.xScale2.range([0, 300]); },
+        () => { client.chart.yScale2.domain([40, 500]); },
+        () => { client.chart.yScale2.range([200, 0]); },
+        () => { client.chart.contextHeight = 250; },
+        () => { client.entries[1].color = 'transparent'; },
+        () => { client.entries[1].type = 'mbg'; },
+        () => { client.entries.pop(); }
+      ];
+      changes.forEach(change => {
+        change(); client.renderer.addContextCircles();
+        assert.ok(observer.takeRecords().some(m =>
+          m.target.matches('stop, linearGradient')));
+      });
+      observer.disconnect();
+    });
+
+  it('rebuilds overview geometry after its layer or context is replaced',
+    () => {
+      client.entries = [entry(-5, 100), entry(0, 110)];
+      client.renderer.addContextCircles();
+      client.chart.context.select('g.sgv-lines').remove();
+      client.renderer.addContextCircles();
+      assert.equal(nodes('.chart-context .sgv-line').length, 1);
+      const previous = client.chart.context.node();
+      const replacement = previous.cloneNode(false);
+      previous.replaceWith(replacement);
+      client.chart.context = d3.select(replacement);
+      client.renderer.addContextCircles();
+      assert.equal(nodes('.chart-context .sgv-line').length, 1);
+    });
+
   it('retains forecast markers and their original tooltip binding', () => {
     const forecast = { ...entry(5, 120, 'cyan'), type: 'forecast',
       forecastType: 'synthetic' };

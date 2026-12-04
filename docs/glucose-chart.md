@@ -116,3 +116,8 @@ layout clears the landscape positioning and sizing overrides.
 The browser build identity includes the JavaScript bundle, main
 stylesheet and main-page template. Versioned asset URLs also invalidate
 cached styles when only CSS changes in a later release.
+
+The overview reuses its geometry when entry coordinates, colors, thresholds,
+scale domains and ranges, plot height and context element are unchanged.
+Range highlighting still updates on every call. Status ingestion, forecasts,
+plugins, alarms and the focus chart retain their normal update paths.
