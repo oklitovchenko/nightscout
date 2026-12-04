@@ -6,7 +6,7 @@ const create = require('../../lib/client/version-updates');
 describe('client build updates', function () {
   const oldVersion = 'a'.repeat(64), newVersion = 'b'.repeat(64);
   let window, $, requests, timers, reloads, handlers, visible, focused;
-  let originalNow;
+  let originalNow, prefilter;
 
   beforeEach(function () {
     originalNow = Date.now;
@@ -15,6 +15,7 @@ describe('client build updates', function () {
     visible = false; focused = null;
     $ = () => ({ length: visible ? 1 : 0 });
     $.active = 1;
+    $.ajaxPrefilter = fn => { prefilter = fn; };
     $.ajax = (url, options) => requests.push({ url, options });
     window = {
       URL,
@@ -65,12 +66,59 @@ describe('client build updates', function () {
     watcher.check(); respond(newVersion);
     watcher.check(); respond(newVersion);
     assert.equal(reloads.length, 0);
-    visible = false; $.active = 2;
+    visible = false;
+    let finish;
+    prefilter({ type: 'POST' }, {}, { always(fn) { finish = fn; } });
     watcher.check(); respond(newVersion);
     assert.equal(reloads.length, 0);
-    $.active = 1;
+    finish();
     watcher.check(); respond(newVersion);
     assert.equal(reloads.length, 1);
+  });
+
+  it('ignores background reads but protects writes with global events off',
+    () => {
+      const watcher = start();
+      $.active = 20;
+      prefilter({ type: 'GET' }, {}, {
+        always() { assert.fail('read must not hold navigation'); }
+      });
+      let finish;
+      prefilter({ type: 'PATCH', global: false }, {}, {
+        always(fn) { finish = fn; }
+      });
+      watcher.check(); respond(newVersion);
+      watcher.check(); respond(newVersion);
+      assert.equal(reloads.length, 0);
+      finish();
+      watcher.check(); respond(newVersion);
+      assert.equal(reloads.length, 1);
+    });
+
+  it('releases real jQuery writes on abort without waiting for reads', () => {
+    const { JSDOM } = require('jsdom');
+    const dom = new JSDOM('', { url: 'http://localhost/' });
+    const real = require('jquery')(dom.window);
+    const ajax = real.ajax;
+    real.ajaxTransport('+*', () => ({ send() {}, abort() {} }));
+    real.ajax = function (url, options) {
+      if (url === '/client-version.json') {
+        requests.push({ url, options }); return;
+      }
+      return ajax.apply(this, arguments);
+    };
+    const watcher = create(real, window);
+    Date.now = () => 20000;
+    const read = real.ajax('/background');
+    const write = real.ajax('/write', { type: 'POST', global: false });
+    watcher.check(); respond(newVersion);
+    watcher.check(); respond(newVersion);
+    assert.equal(reloads.length, 0);
+    write.abort();
+    watcher.check(); respond(newVersion);
+    assert.equal(reloads.length, 1);
+    assert.equal(read.readyState, 1);
+    watcher.stop(); read.abort(); dom.window.close();
   });
 
   it('defers reload while editing or immediately after interaction', () => {

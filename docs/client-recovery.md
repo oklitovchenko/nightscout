@@ -8,12 +8,14 @@ Clients without this checker need one manual reload to adopt it.
 
 Two consecutive responses must confirm a changed identity before the page
 updates. The client waits while a form or dialog is visible, an editable
-field has focus, another AJAX request is pending, or the user interacted in
+field has focus, an AJAX write is pending, or the user interacted in
 the last five seconds. The refresh preserves query parameters and the URL
 fragment. A version marker prevents repeated refreshes of stale HTML.
-Versioned script and stylesheet URLs bypass cached assets. Network errors
-and missing
-build identities do not trigger a refresh. Service workers are optional.
+Background GET requests do not block refreshes. Writes are tracked even
+when their jQuery global events are disabled, and released on completion
+or abort. Versioned script and stylesheet URLs bypass cached assets.
+Network errors and missing build identities do not trigger a refresh.
+Service workers are optional.
 
 The authorization layer retains its existing reconnect and JWT recovery.
 When only the data socket is disconnected while the alarm socket and
