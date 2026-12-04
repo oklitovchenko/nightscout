@@ -1,0 +1,109 @@
+# AAPS phone activity API
+
+Nightscout classifies phone activity from existing AAPS v4 motion and v2
+location documents in `devicestatus`. The API is shared by Sugar Glass,
+Nightscout web, and other clients. Use the same Nightscout access token or
+authorization header as for other requests. A valid credential with
+`api:devicestatus:read` is required. Responses are private and uncached.
+
+## Current state
+
+`GET /api/v1/phone-activity/current`
+
+```json
+{
+  "schemaVersion": 1,
+  "algorithm": "weighted-current-v1",
+  "status": "available",
+  "current": {
+    "start": 1800000055000,
+    "end": 1800000060000,
+    "measuredAt": 1800000059960,
+    "kind": "phone_resting",
+    "activity": "stationary",
+    "reason": "classified",
+    "validUntil": 1800000089960
+  }
+}
+```
+
+Render `current.kind` while `status` is `available` and `validUntil` is
+in the future. `unknown`, `stale`, `unavailable`, and `disabled` describe
+unresolved, expired, absent, and switched-off evidence. `current` can be
+`null`. An `unknown` result can carry its observed interval and expiry.
+Use the original timestamps. A poll cannot extend a measurement's lifetime.
+Polling about every 20 seconds is sufficient for the nominal AAPS cadence.
+Clear the indicator at expiry even between polls.
+
+## History
+
+`GET /api/v1/phone-activity/history?from=1800000055000&to=1800000065000`
+
+```json
+{
+  "schemaVersion": 1,
+  "algorithm": "iphone-feature-temporal-v2",
+  "from": 1800000055000,
+  "to": 1800000065000,
+  "coverage": { "from": 1800000055000, "to": 1800000065000 },
+  "slots": [
+    {
+      "start": 1800000055000,
+      "end": 1800000060000,
+      "measuredAt": 1800000059960,
+      "kind": "phone_resting",
+      "activity": "stationary",
+      "reason": "classified"
+    }
+  ],
+  "gaps": [{ "from": 1800000060000, "to": 1800000065000 }]
+}
+```
+
+Times are half-open UTC epoch millisecond ranges. A single request can span
+up to 3 hours. Coverage clips the requested interval to the last 48 hours
+and the server's current time. An entirely out-of-range request has `null`
+coverage. Read adjacent windows for the 48-hour graph, preferably with one
+or two requests at a time. Actual data availability depends on the raw
+documents retained in MongoDB.
+
+Slots keep their original five-second boundaries and may overlap a request
+boundary. Use each slot's intersection with the viewport or bin when
+summing durations. A slot with `kind: "unknown"` contributes unresolved time.
+`gaps` identify times inside coverage with no slot. Keep both apart from
+stationary time. The history class and current verdict use different time
+windows and can legitimately differ for the same timestamp.
+
+`kind` is `walk`, `run`, `static_activity`, `stationary`, `unknown`,
+`walk_irregular`, `run_irregular`, `still_irregular`, `phone_resting`, or
+`transport`. `activity` is the underlying coarse activity class.
+An invalid history range returns HTTP 400, an authorization failure 401,
+and storage failure or archive saturation 503.
+
+## Server behavior
+
+The server uses original measurement times to correlate motion and GPS.
+One AAPS installation stream can span successive phones. Device and session
+boundaries stop GPS evidence from spanning an inferred replacement. The
+service preserves measured altitude and discards contradictory heights at
+the same timestamp. Transport classification uses the existing horizontal
+GPS model. The response contains no raw observations or coordinates.
+
+The current decision uses up to 120 seconds of activity input. Freshness
+is limited by the original evidence, at most 30 seconds. Changes of kind
+are spaced by 30 seconds within a source epoch. Expiry and invalidation
+take effect independently. Historical replay only uses measurements made
+before the end of the slot. Newly written or revised records appear on
+refresh. Recent reads share a five-second storage refresh. History replays
+fixed UTC pages with up to ten minutes of preceding context. Older pages
+are cached for one minute.
+
+Run the focused synthetic route and storage checks with the repository's
+locked dependencies.
+
+```sh
+npx --no-install mocha tests/api.phone-activity*.test.js
+```
+
+The MongoDB test runs against an isolated loopback test database supplied
+by the CI environment.

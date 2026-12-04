@@ -26,5 +26,6 @@ reviewable. Use the existing subsystem directory before adding a new one.
 [EC2 deployment](../deploy/ec2/README.md) describes runtime configuration,
 image selection, rollback, and application access reconciliation.
 [Deployment tests](../tests/deployment/README.md) lists test entry points.
+[Phone activity API](phone-activity-api.md) describes the AAPS read contract.
 Infrastructure and AWS account operations live in separate repositories;
 this repository does not contain their Terraform or CloudFormation stacks.

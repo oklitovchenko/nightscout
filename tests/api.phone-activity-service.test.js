@@ -1,0 +1,353 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { createPhoneActivity } = require('../lib/server/phone-activity');
+const { buildTimeline } = require('../lib/server/phone-activity/timeline');
+
+const START = 1800000000000;
+const SESSION = '00000000-0000-4000-8000-000000000001';
+const NEW_SESSION = '00000000-0000-4000-8000-000000000002';
+
+function activity(start, options = {}) {
+  const { phone = 'old', id = SESSION, seq = 1, age = 2000,
+    sessionReason = 'observation_start', status = 'available',
+    rms = 0.03, still = false } = options;
+  const end = start + 20000;
+  const reportedAt = end + age;
+  const telemetry = {
+    schemaVersion: 4, algorithmVersion: 'phone-motion-features-v4',
+    method: status === 'disabled' ? 'none' : 'signal_features',
+    source: 'aaps-phone', sessionId: id, sessionSequence: seq,
+    sessionReason, status, reportIntervalMs: 20000, reportedAt
+  };
+  if (status !== 'disabled') {
+    const slots = Array.from({ length: 4 }, (_, i) => {
+      const from = start + i * 5000;
+      const to = from + 5000;
+      const measuredAt = to - 40;
+      const accel = {
+        sampleCount: 125, firstAt: from, lastAt: measuredAt, spanMs: 4960,
+        maxGapMs: 40, targetHz: 25, occupiedBins: 125, coverageRatio: 1,
+        features: {
+          centeredRmsMps2: rms, magnitudeMeanMps2: 9.81,
+          magnitudeVarianceMps4: 0.001, magnitudeMadMps2: 0.01,
+          periodicity: null
+        }
+      };
+      const available = status === 'available';
+      const native = available && still ? [{
+        measuredAt, source: 'update',
+        candidates: [{ kind: 'still', type: 3, score: 95 }]
+      }] : [];
+      return {
+        start: from, end: to, quality: available ? 'complete' : 'missing',
+        accelerometer: available ? accel : null, steps: null,
+        native, nativeDroppedCount: 0,
+        ...(available ? { measuredAt } : {})
+      };
+    });
+    Object.assign(telemetry, {
+      windowStart: start, windowEnd: end, samplePeriodMs: 5000, windowMs: 20000,
+      lateNativeDroppedCount: 0, lateRawDroppedCount: 0,
+      lateStepsDroppedCount: 0,
+      slots, current: { ...slots.at(-1), maxAgeMs: 30000 }
+    });
+  }
+  return {
+    _id: `motion:${phone}:${start}:${id}`, device: `aaps-activity://${phone}`,
+    date: reportedAt, srvCreated: reportedAt, srvModified: reportedAt,
+    aapsActivity: telemetry
+  };
+}
+
+function location(at, phone, latitude, options = {}) {
+  const reportedAt = at + 1000;
+  return {
+    _id: `gps:${phone}:${at}`, device: `aaps-location://${phone}`,
+    date: reportedAt, srvCreated: reportedAt, srvModified: reportedAt,
+    aapsLocation: {
+      schemaVersion: 2, source: 'aaps-phone', status: 'available',
+      reportIntervalMs: 20000, maxAgeMs: 120000, reportedAt, measuredAt: at,
+      latitude, longitude: 0, accuracyM: 15, altitudeM: 15,
+      ...options
+    }
+  };
+}
+
+function fixture(rows, now) {
+  const queries = [];
+  const state = { now, rows };
+  const collection = {
+    find(filter, options) {
+      queries.push({ filter, options });
+      let limit;
+      let descendingDate;
+      return {
+        limit(count) { limit = count; return this; },
+        sort(order) { descendingDate = order.date === -1; return this; },
+        async toArray() {
+          if (state.error) throw state.error;
+          const matching = state.rows.filter((row) => row.isValid !== false &&
+            row.date >= filter.date.$gte && row.date <= filter.date.$lte &&
+            filter.device.test(row.device) &&
+            (!filter['aapsActivity.status'] ||
+              row.aapsActivity?.status === filter['aapsActivity.status']) &&
+            (!filter['aapsLocation.status'] ||
+              row.aapsLocation?.status === filter['aapsLocation.status']) &&
+            (!filter._id || filter._id.$in.includes(row._id)));
+          if (descendingDate) matching.sort((a, b) => b.date - a.date);
+          return matching.slice(0, limit).map((row) => {
+            const projected = { _id: row._id };
+            for (const key of Object.keys(options.projection)) {
+              if (Object.hasOwn(row, key)) projected[key] = row[key];
+            }
+            return projected;
+          });
+        }
+      };
+    }
+  };
+  return { state, queries,
+    api: createPhoneActivity(() => collection, () => state.now) };
+}
+
+describe('Phone activity from devicestatus', () => {
+  it('shares one bounded load between concurrent readers', async () => {
+    const { api, queries, state } = fixture([
+      activity(START), activity(START + 20000), activity(START + 40000)
+    ], START + 63000);
+    const [left, right, series] = await Promise.all([
+      api.current(), api.current(), api.history(START, START + 63000)
+    ]);
+    assert.deepEqual(left, right);
+    assert.equal(left.current.measuredAt, START + 59960);
+    assert.ok(left.current.validUntil <= START + 89960);
+    assert.equal(series.slots.length, 12);
+    assert.deepEqual(series.gaps, [{ from: START + 60000, to: START + 63000 }]);
+    assert.equal(queries.length, 2);
+    assert.deepEqual(queries[0].options.projection, { srvModified: 1 });
+    assert.equal(queries[0].filter.isValid.$ne, false);
+    state.now += 5000;
+    assert.deepEqual(await api.current(), left);
+    assert.equal(queries.length, 3);
+  });
+
+  it('recalculates after amendment and does not re-age a stale anchor',
+    async () => {
+      const first = activity(START);
+      const { api, state, queries } = fixture([first], START + 23000);
+      assert.equal((await api.current()).current.measuredAt, START + 19960);
+      state.now += 5000;
+      state.rows = [{ ...first, srvModified: state.now,
+        aapsActivity: { ...first.aapsActivity, method: 'invalid' } }];
+      assert.equal((await api.current()).status, 'unavailable');
+      assert.deepEqual(queries.at(-1).filter._id.$in, [first._id]);
+      state.now = START + 50000;
+      state.rows = [first];
+      const result = await api.current();
+      assert.equal(result.status, 'stale');
+      assert.equal(result.current, null);
+    });
+
+  it('retains valid pre-replacement history across a new device or session',
+    async () => {
+      for (const phone of ['new', 'old']) {
+        const rows = [activity(START, { seq: 8 }),
+          activity(START + 40000, { phone, id: NEW_SESSION })];
+        const { api } = fixture(rows.reverse(), START + 63000);
+        const series = await api.history(START, START + 60000);
+        assert.equal(series.slots.length, 8);
+        assert.deepEqual(series.gaps, [
+          { from: START + 20000, to: START + 40000 }
+        ]);
+        const { current } = await api.current();
+        assert.equal(current.start, START + 55000);
+        assert.equal(current.end, START + 60000);
+      }
+    });
+
+  it('correlates GPS by measured time and prevents a replacement jump',
+    async () => {
+      const rows = [activity(START), activity(START + 20000),
+        activity(START + 40000), location(START + 34000, 'one', 0),
+        location(START + 54000, 'two', 1)];
+      const { api } = fixture(rows, START + 63000);
+      assert.notEqual((await api.current()).current.kind, 'transport');
+      const continuous = rows.slice(0, 3).concat([
+        location(START + 14000, 'gps-name', 0, { speedMps: 13 }),
+        location(START + 34000, 'gps-name', 0.002, { speedMps: 13 }),
+        location(START + 54000, 'gps-name', 0.004, { speedMps: 13 })
+      ]);
+      const withMotion = fixture(continuous, START + 63000).api;
+      const current = await withMotion.current();
+      assert.equal(current.current.kind, 'transport');
+      assert.ok(current.current.validUntil <= START + 84000);
+      const serialized = JSON.stringify(current);
+      assert.doesNotMatch(serialized, /latitude|longitude|altitude|gps-name/);
+      const history = await withMotion.history(START, START + 60000);
+      assert.ok(history.slots.some(({ kind }) => kind === 'transport'));
+      assert.ok(history.slots.filter(({ end }) => end <= START + 14000)
+        .every(({ kind }) => kind !== 'transport'));
+    });
+
+  it('keeps optional altitude and withholds conflicting same-time heights',
+    () => {
+      const first = location(START + 10000, 'old', 0);
+      const second = location(START + 15000, 'old', 0);
+      const amended = location(START + 15000, 'old', 0, { altitudeM: 300 });
+      const { segments } = buildTimeline([
+        activity(START), first, second, amended
+      ], START + 23000);
+      const measured = segments[0].motion;
+      assert.equal(measured[0].altitudeM, 15);
+      assert.equal(measured[1].altitudeM, undefined);
+      assert.equal(measured[2].altitudeM, undefined);
+    });
+
+  it('applies the disabled barrier and removes deleted reports', async () => {
+    const first = activity(START);
+    const { api, state } = fixture([first], START + 23000);
+    assert.ok((await api.current()).current);
+    state.rows.push(activity(START + 20000, { status: 'disabled' }));
+    state.now = START + 43000;
+    assert.deepEqual(await api.current(), {
+      schemaVersion: 1, algorithm: 'weighted-current-v1',
+      status: 'disabled', current: null
+    });
+    state.rows.push(activity(START + 40000, { id: NEW_SESSION, seq: 2 }));
+    state.now = START + 63000;
+    assert.ok((await api.current()).current);
+    assert.deepEqual((await api.history(START, START + 60000)).slots
+      .map(({ start }) => start), [45000, 50000, 55000]
+      .map((offset) => START + offset));
+    state.rows[2].isValid = false;
+    state.now += 5000;
+    assert.equal((await api.current()).status, 'disabled');
+  });
+
+  it('surfaces a read failure and retries without reusing broken data',
+    async () => {
+      const { api, state } = fixture([activity(START)], START + 23000);
+      assert.ok((await api.current()).current);
+      state.now += 5000;
+      state.error = new Error('synthetic query failure');
+      await assert.rejects(api.current(), /synthetic query failure/);
+      state.error = null;
+      assert.ok((await api.current()).current);
+    });
+
+  it('serves older windows on fixed pages and clips the 48-hour boundary',
+    async () => {
+      const hours = 60 * 60 * 1000;
+      const page = START - START % (3 * hours);
+      const now = page + 47 * hours;
+      const { api, queries } = fixture([
+        activity(page - 20000), activity(page), activity(page + 20000)
+      ], now);
+      const from = page - 10000;
+      const to = page + 10000;
+      const result = await api.history(from, to);
+      assert.deepEqual(result.slots.map((slot) => slot.start),
+        [from, from + 5000, page, page + 5000]);
+      assert.deepEqual(result.gaps, []);
+      const count = queries.length;
+      assert.deepEqual(await api.history(from, to), result);
+      assert.equal(queries.length, count);
+      const outside = await api.history(now - 49 * hours, now - 47 * hours);
+      assert.equal(outside.coverage.from, now - 48 * hours);
+    });
+
+  it('withholds archive history before a later disable', async () => {
+    const hour = 3600000;
+    const { api } = fixture([activity(START),
+      activity(START + 4 * hour, { status: 'disabled' })
+    ], START + 8 * hour);
+    const to = START + 20000;
+    const result = await api.history(START, to);
+    assert.deepEqual(result.slots, []);
+    assert.deepEqual(result.gaps, [{ from: START, to }]);
+  });
+
+  it('does not promote an old report after a backwards clock correction',
+    async () => {
+      const prev = activity(START + 20000, { seq: 8 });
+      const next = activity(START, { id: NEW_SESSION, seq: 9,
+        sessionReason: 'clock_correction' });
+      next.srvCreated = prev.srvCreated + 1000;
+      const { api } = fixture([next, prev], START + 45000);
+      const result = await api.current();
+      assert.equal(result.current.end, START + 20000);
+      const history = await api.history(START, START + 45000);
+      assert.equal(history.slots.length, 4);
+    });
+
+  it('rejects first-seen queued reports from before a disabled barrier',
+    async () => {
+      const queued = activity(START + 20000, { seq: 8 });
+      const disabled = activity(START, { id: NEW_SESSION, seq: 9,
+        sessionReason: 'clock_correction', status: 'disabled' });
+      disabled.srvCreated = START + 45000;
+      queued.srvCreated = START + 46000;
+      const { api, state } = fixture([queued, disabled], START + 47000);
+      assert.equal((await api.current()).status, 'disabled');
+      assert.deepEqual((await api.history(START, START + 47000)).slots, []);
+
+      const replacement = activity(START + 60000, {
+        id: '00000000-0000-4000-8000-000000000003'
+      });
+      state.rows.push(replacement);
+      state.now = START + 83000;
+      assert.ok((await api.current()).current);
+    });
+
+  it('keeps classification stable when a live page becomes archival',
+    async () => {
+      const threeHours = 10800000;
+      const page = Math.floor(START / threeHours) * threeHours;
+      const probe = page + 20000;
+      const { api, state } = fixture([
+        activity(probe - 1200000, { still: true, rms: 0.09 }),
+        activity(probe, { rms: 0.15 })
+      ], probe + 23000);
+      const live = await api.history(probe, probe + 20000);
+      assert.equal(live.slots.length, 4);
+      state.now += threeHours;
+      assert.deepEqual(await api.history(probe, probe + 20000), live);
+    });
+
+  it('reads indexed MongoDB documents in the isolated CI database',
+    async function () {
+      const uri = process.env.CUSTOMCONNSTR_mongo;
+      if (!uri) return this.skip();
+      const url = new URL(uri);
+      if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+          !url.pathname.toLowerCase().includes('test')) return this.skip();
+
+      const { MongoClient } = require('mongodb');
+      const client = new MongoClient(uri, { serverSelectionTimeoutMS: 1000 });
+      const name = `phone_activity_test_${randomUUID()}`;
+      let collection;
+      try {
+        collection = await client.db().createCollection(name);
+        const index = await collection.createIndex({ date: -1, device: 1 });
+        const first = activity(START);
+        await collection.insertOne(first);
+        const api = createPhoneActivity(() => collection, () => START + 23000);
+        const report = await api.current();
+        assert.equal(report.current.measuredAt, START + 19960);
+        assert.equal((await api.history(START, START + 20000)).slots.length, 4);
+        const plan = await collection.find({
+          date: { $gte: START }, device: /^aaps-activity:\/\//
+        }).hint(index).explain('executionStats');
+        assert.equal(plan.executionStats.nReturned, 1);
+        assert.equal(plan.executionStats.totalKeysExamined, 1);
+      } finally {
+        try {
+          if (collection) await collection.drop();
+        } finally {
+          await client.close();
+        }
+      }
+    });
+});
