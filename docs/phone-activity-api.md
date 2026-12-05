@@ -159,10 +159,12 @@ the same timestamp. Transport classification uses the existing horizontal
 GPS model. The response contains no raw observations or coordinates.
 
 The current decision uses up to 120 seconds of activity input. Freshness
-is limited by the original evidence, at most 30 seconds. Changes of kind
-are spaced by 30 seconds within a source epoch. Expiry and invalidation
-take effect independently. Historical replay only uses measurements made
-before the end of the slot. Newly written or revised records appear on
+is limited by the original evidence, at most 30 seconds. Replacing a valid
+known kind is subject to a 30-second cooldown within a source epoch. After
+expiry, invalidation or an unknown result, fresh supported evidence can be
+published immediately. Immediate recovery keeps any open cooldown deadline.
+Historical replay only uses measurements made before the end of the slot.
+Newly written or revised records appear on
 refresh. Recent reads share a five-second storage refresh. History replays
 fixed UTC pages with up to ten minutes of preceding context. Older pages
 are cached for one minute.

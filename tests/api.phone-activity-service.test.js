@@ -285,17 +285,19 @@ describe('Phone activity from devicestatus', () => {
         assert.equal((await api.current()).current.kind, 'transport');
         state.rows.push(gait);
         if (sawGait) {
-          state.now = START + 83000;
+          state.now = START + 82000;
           assert.notEqual((await api.current()).current?.kind, 'transport');
         }
         state.rows.push(ambiguous);
-        state.now = START + 88000;
-        assert.notEqual((await api.current()).current?.kind, 'transport');
+        state.now = START + 87000;
+        assert.equal((await api.current()).current?.kind, 'static_activity');
         const restarted = fixture(state.rows, state.now);
         assert.notEqual((await restarted.api.current()).current?.kind,
           'transport');
 
         state.rows.push(...[69000, 79000].map(fix));
+        state.now = START + 92000;
+        assert.equal((await api.current()).current?.kind, 'static_activity');
         state.now = START + 93000;
         assert.equal((await api.current()).current.kind, 'transport');
       }
@@ -321,6 +323,47 @@ describe('Phone activity from devicestatus', () => {
         activity(START, { rms: [3, 0.2, 0.6, 4], magnitude: 15 })
       ], START + 23000);
       assert.equal((await api.current()).current.kind, 'unknown');
+    });
+
+  it('publishes supported motion without waiting after an unknown result',
+    async () => {
+      const rows = [
+        activity(START, { rms: [0.6, 0.6, 0.6, 3] }),
+        activity(START + 20000, { rms: 3 })
+      ];
+      const { api, state } = fixture(rows, START + 23000);
+      const unknown = await api.current();
+      assert.equal(unknown.status, 'unknown');
+      assert.equal(unknown.current.reason, 'unresolved_motion');
+
+      state.now = START + 43000;
+      const moving = await api.current();
+      assert.equal(moving.status, 'available');
+      assert.equal(moving.current.kind, 'active_motion');
+      assert.equal(moving.current.measuredAt, START + 39960);
+      assert.equal(moving.current.validUntil, START + 69960);
+
+      state.now = moving.current.validUntil;
+      const expired = await api.current();
+      assert.equal(expired.status, 'stale');
+      assert.equal(expired.current, null);
+    });
+
+  it('publishes supported motion as soon as the previous verdict expires',
+    async () => {
+      const rows = [activity(START), activity(START + 20000, { rms: 3 })];
+      const { api, state } = fixture(rows, START + 40000);
+      const resting = await api.current();
+      assert.equal(resting.current.kind, 'stationary');
+
+      state.now = START + 46000;
+      assert.equal((await api.current()).current.kind, 'stationary');
+
+      state.now = resting.current.validUntil;
+      const moving = await api.current();
+      assert.equal(moving.status, 'available');
+      assert.equal(moving.current.kind, 'active_motion');
+      assert.equal(moving.current.measuredAt, START + 39960);
     });
 
   it('shares one bounded load between concurrent readers', async () => {
