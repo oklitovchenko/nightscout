@@ -6,6 +6,53 @@ Nightscout web, and other clients. Use the same Nightscout access token or
 authorization header as for other requests. A valid credential with
 `api:devicestatus:read` is required. Responses are private and uncached.
 
+## Movement profile
+
+Append `movement=1` to `/current`, `/history`, and `/summary` for
+`phone-movement-v4`. Existing requests retain their prior contracts,
+including the `activeMotion=1` history and summary option.
+
+Current and retrospective classifications use the same fixed UTC history
+page. Gait and motion bands use up to a minute of consecutive slots. Gaps
+and conflicting slots break continuity.
+
+| Kind | Evidence |
+| --- | --- |
+| `walk`, `run` | Two supported consecutive gait slots. |
+| `walk_irregular`, `run_irregular` | Two qualified bouts separated by measured quiet, movement in place, or another gait in the preceding minute. |
+| `motion_low`, `motion_moderate`, `motion_high` | Device centered RMS of at least 0.2, 2, or 6 m/s² respectively in three of four usable slots, including the latest slot. |
+| `stationary` | Little measured movement and unknown posture. |
+| `phone_resting` | Sustained quiet device signature. |
+| `vehicle`, `bicycle` | Corroborated Android activity or an enter event, with independent GPS movement. |
+| `transport` | Travel evidence with unresolved mode. |
+| `unknown` | Insufficient or conflicting measured evidence. |
+
+The three bands describe device motion. Body placement can affect the
+result, and a phone left on a table conveys only that the phone is still.
+The bands do not measure exertion, energy expenditure, or glucose response.
+Transport evidence suppresses generic movement when the mode is uncertain.
+New vehicle observations can use a corroborating GPS measurement up to
+75 seconds old within its original source epoch and without contrary evidence.
+
+`GET /api/v1/phone-activity/current?movement=1` returns schema version 2.
+`serverTime` records the response time. A non-null `current` observation
+has `receivedAt` for its first server receipt and `measuredAt` for its
+original measurement. Display the observation with its measurement time
+or age. At three minutes after first receipt the response is `stale` with
+`current: null`. Repeated observations do not refresh that deadline.
+Observations arriving three minutes late or more cannot restore activity
+connection. A delayed report from a replaced phone can update its past
+segment. Disabled sharing clears current data.
+
+History and summary retain schema version 1. Band slots have reason
+`device_motion_band` and keep the underlying coarse `activity`.
+Summary bins include `movementMs` with durations for `low`, `moderate`,
+and `high` motion bands. Gait, missing, and unresolved slots do not
+contribute to those three durations. The durations are available even
+when one activity does not describe the whole bin.
+Vehicle and unresolved travel also count together toward a generic
+transport majority. Cycling is kept distinct.
+
 ## Current state
 
 `GET /api/v1/phone-activity/current`

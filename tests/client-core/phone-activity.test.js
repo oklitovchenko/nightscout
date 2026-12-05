@@ -82,13 +82,13 @@ describe('phone activity feed', function () {
     feed.sync(credentials);
     assert.equal(sent.length, 1);
     assert.ok(sent[0].url.endsWith('/current'));
-    assert.equal(sent[0].data, undefined);
+    assert.deepStrictEqual(sent[0].data, { movement: '1' });
     sent[0].resolve(unavailable);
     await afterLayout();
     assert.ok(sent[1].url.endsWith('/summary'));
     assert.equal(sent[1].headers, credentials);
     assert.deepStrictEqual(sent[1].data,
-      { edges: edges.join(','), activeMotion: '1' });
+      { edges: edges.join(','), activeMotion: '1', movement: '1' });
     respondHistory(sent[1], [null, 'walk_irregular']);
     assert.deepStrictEqual(feed.history(), [{
       index: 1, start: edges[1], end: edges[2], kind: 'walk_irregular'
@@ -171,6 +171,98 @@ describe('phone activity feed', function () {
     assert.equal(feed.current(), 'run');
   });
 
+  it('shows the measured time and disconnects three minutes after receipt',
+    () => {
+      const measuredAt = now - 8000;
+      const receivedAt = now - 1000;
+      const sample = { kind: 'motion_high', measuredAt, receivedAt };
+      feed.sync(credentials);
+      sent[0].resolve({ schemaVersion: 2, serverTime: now, status: 'available',
+        current: sample });
+      assert.equal(feed.observedAt(), measuredAt);
+      now += 120000;
+      feed.sync(credentials);
+      sent[1].resolve({ schemaVersion: 2, serverTime: now, status: 'available',
+        current: sample });
+      now = receivedAt + 3 * MINUTE - 1;
+      assert.equal(feed.current(), 'motion_high');
+      now++;
+      assert.equal(feed.current(), 'disconnected');
+    });
+
+  it('accepts fresh schema 1 after rollback without refreshing old samples',
+    () => {
+      const measuredAt = now - 50000;
+      const current = { kind: 'motion_high', measuredAt,
+        receivedAt: now - 1000 };
+      const poll = response => {
+        now += 20000;
+        feed.sync(credentials);
+        sent.at(-1).resolve(response);
+      };
+      feed.sync(credentials);
+      sent[0].resolve({ schemaVersion: 2, serverTime: now,
+        status: 'available', current });
+      poll(observed('walk', measuredAt));
+      assert.equal(feed.current(), 'motion_high');
+      poll(observed('walk', measuredAt + 5000));
+      assert.equal(feed.current(), 'motion_high');
+      const freshAt = now + 15000;
+      poll(observed('run', freshAt));
+      assert.equal(feed.current(), 'run');
+      assert.equal(feed.observedAt(), null);
+      poll(observed('run', freshAt));
+      poll({ schemaVersion: 2, serverTime: now + 20000,
+        status: 'stale', current: null });
+      now = freshAt + MINUTE - 1;
+      assert.equal(feed.current(), 'run');
+      now++;
+      assert.equal(feed.current(), 'disconnected');
+    });
+
+  it('accepts corrected measurement times by first receipt in schema 2', () => {
+    const original = { kind: 'motion_high', measuredAt: now - 8000,
+      receivedAt: now - 1000 };
+    const poll = current => {
+      feed.sync(credentials);
+      sent.at(-1).resolve({ schemaVersion: 2, serverTime: now,
+        status: 'available', current });
+    };
+    poll(original);
+    now += 20000;
+    const corrected = { kind: 'stationary',
+      measuredAt: original.measuredAt - 40000, receivedAt: now - 1000 };
+    poll(corrected);
+    assert.equal(feed.current(), 'stationary');
+    assert.equal(feed.observedAt(), corrected.measuredAt);
+    now += 20000;
+    poll(original);
+    assert.equal(feed.current(), 'stationary');
+    now += 20000;
+    poll({ ...corrected, receivedAt: now - 1000 });
+    now = corrected.receivedAt + 3 * MINUTE - 1;
+    assert.equal(feed.current(), 'stationary');
+    now++;
+    assert.equal(feed.current(), 'disconnected');
+  });
+
+  it('keeps a short high-motion interval visible inside a larger bin',
+    async () => {
+      const start = now - HOUR;
+      feed.setHistoryWindow([start, now]);
+      feed.sync(credentials);
+      sent[0].resolve(unavailable);
+      await afterLayout();
+      const movementMs = { low: 0, moderate: 0, high: 15000 };
+      sent[1].resolve({ schemaVersion: 1, bins: [{
+        start, end: now, kind: null, movementMs
+      }] });
+      assert.deepStrictEqual(feed.history(), [{
+        index: 0, start, end: now, kind: null,
+        movementMs: [0, 0, 15000]
+      }]);
+    });
+
   it('rejects older evidence and keeps the deadline on a repeated sample',
     () => {
       const requests = fakeRequests();
@@ -215,7 +307,7 @@ describe('phone activity feed', function () {
     assert.equal(feed.current(), null);
     feed.sync(credentials);
     sent[1].resolve(unavailable);
-    now += MINUTE - 1;
+    now += 3 * MINUTE - 1;
     assert.equal(feed.current(), null);
     now++;
     assert.equal(feed.current(), 'disconnected');
@@ -229,7 +321,7 @@ describe('phone activity feed', function () {
     now += 20000;
     feed.sync(credentials);
     sent[1].reject({ status: 0 });
-    now += 39999;
+    now += 159999;
     assert.equal(feed.current(), null);
     now++;
     assert.equal(feed.current(), 'disconnected');
@@ -524,9 +616,11 @@ describe('phone activity on the chart', function () {
       client.dataExtent = () => [new Date(overviewEnd - 48 * HOUR),
         new Date(overviewEnd)];
       let kind = 'walk';
+      let observedAt = null;
       let bins = [];
       client.phoneActivity = {
         current: () => kind, hasHistory: () => true, history: () => bins,
+        observedAt: () => observedAt,
         setHistoryWindow: edges => {
           bins = (edges || []).slice(0, -1).map((start, index) => ({
             index, start, end: edges[index + 1],
@@ -566,22 +660,49 @@ describe('phone activity on the chart', function () {
       assert.match(env.document.querySelector(focus + ' image')
         .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
       /\/static_activity\.svg$/);
+      assert.equal(glyph.alt, 'Walking');
+      const originalTranslate = client.translate;
+      const uk = require('../../translations/uk_UA.json');
+      client.translate = label => uk[label] || label;
+      bins = [{ ...bins[0], kind: null, movementMs: [0, 0, 15001] },
+        { ...bins[1], kind: 'mixed' }];
+      chart.refreshActivity();
+      const [partial, mixed] = env.document.querySelectorAll(focus);
+      const partialLabel = partial.getAttribute('aria-label');
+      assert.match(partialLabel, /^Рух телефона за частину інтервалу · /);
+      assert.ok(partialLabel.endsWith(
+        '3/3 · 15.001 ' + client.translate('sec')));
+      assert.equal(partial.querySelector('title').textContent, partialLabel);
+      assert.equal(partial.querySelector('.activity-history-level')
+        .textContent, '•');
+      assert.match(partial.querySelector('image')
+        .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+      /\/static_activity\.svg$/);
+      assert.match(mixed.getAttribute('aria-label'), /^Змішаний рух · /);
+      client.translate = originalTranslate;
       client.phoneActivity.setHistoryWindow = originalWindow;
       assert.deepStrictEqual(labels('.context-activity g'), []);
       assert.equal(overview.querySelector('[role="img"]'), null);
-      assert.equal(glyph.alt, 'Walking');
       kind = 'active_motion';
       chart.renderActivity();
       assert.equal(glyph.hidden, false);
       assert.equal(glyph.alt, 'Active movement');
       assert.equal(glyph.title, 'Active movement');
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
+      kind = 'motion_high';
+      observedAt = initialNow - 120000;
+      chart.renderActivity();
+      const label = cloud.querySelector('.activity-cloud-observation');
+      assert.equal(label.hidden, false);
+      assert.match(label.textContent, /^3 · /);
+      assert.match(glyph.title, /^Last observed .* · Phone movement · high$/);
       const iobNode = pills.find('.iob')[0];
       for (const motion of [null, 'disconnected']) {
         kind = motion;
         chart.renderActivity();
         assert.equal(cloud.hidden, false);
         assert.equal(glyph.hidden, motion === null);
+        assert.equal(label.hidden, true);
         assert.equal(pills.find('.iob')[0], iobNode);
         assert.equal(env.document.querySelectorAll('.pill.iob').length, 1);
         assert.equal(env.document.querySelectorAll('.pill.cob').length, 1);

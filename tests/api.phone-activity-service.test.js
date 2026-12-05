@@ -38,11 +38,13 @@ function activity(start, options = {}) {
         }
       };
       const available = status === 'available';
-      const kind = nativeKind ?? (still ? 'still' : undefined);
+      const kind = Array.isArray(nativeKind) ? nativeKind[i] :
+        nativeKind ?? (still ? 'still' : undefined);
       const native = available && kind ? [{
         measuredAt, source: 'update',
         candidates: [{
-          kind, type: { vehicle: 0, still: 3, walk: 7 }[kind], score: 95
+          kind, type: { vehicle: 0, bicycle: 1, still: 3, walk: 7,
+            run: 8 }[kind], score: 95
         }]
       }] : [];
       return {
@@ -119,6 +121,232 @@ function fixture(rows, now) {
 }
 
 describe('Phone activity from devicestatus', () => {
+  it('uses the same movement bands for observed state and history',
+    async () => {
+      for (const [rms, kind, level] of [
+        [0.45, 'motion_low', 'low'], [2.5, 'motion_moderate', 'moderate'],
+        [8, 'motion_high', 'high']
+      ]) {
+        const { api } = fixture([activity(START, { rms })], START + 23000);
+        const { current } = await api.current('movement');
+        const { slots } = await api.history(START, START + 20000, 'movement');
+        assert.equal(current.kind, kind);
+        assert.equal(current.reason, 'device_motion_band');
+        assert.deepEqual(slots.map(({ kind }) => kind),
+          ['unknown', 'unknown', 'unknown', kind]);
+        const summary = await api.summary([START, START + 20000],
+          undefined, 'movement');
+        assert.equal(summary.bins[0].movementMs[level], 5000);
+        assert.equal(summary.bins[0].unknownMs, 15000);
+      }
+    });
+
+  it('requires measured bouts and a pause for variable walking and running',
+    async () => {
+      for (const family of ['walk', 'run']) {
+        const { api } = fixture([
+          activity(START, { nativeKind: [family, family, undefined, undefined],
+            rms: [1, 1, 0.03, 0.03] }),
+          activity(START + 20000, { nativeKind: family, rms: 1 })
+        ], START + 43000);
+        const { slots } = await api.history(START, START + 40000, 'movement');
+        assert.equal(slots[1].kind, family);
+        assert.equal(slots[2].kind, 'stationary');
+        assert.equal(slots.at(-1).kind, family + '_irregular');
+        assert.equal((await api.current('movement')).current.kind,
+          family + '_irregular');
+      }
+    });
+
+  it('reports quiet device movement without implying a posture',
+    async () => {
+      const rows = Array.from({ length: 6 }, (_, i) =>
+        activity(START + i * 20000, { still: true }));
+      const { api } = fixture(rows, START + 123000);
+      const { slots } = await api.history(START, START + 120000, 'movement');
+      assert.equal(slots[0].kind, 'stationary');
+      assert.equal(slots.at(-1).kind, 'phone_resting');
+    });
+
+  it('distinguishes bike and vehicle only with independent recent GPS',
+    async () => {
+      for (const [mode, speed] of [['bicycle', 4], ['vehicle', 12]]) {
+        const rows = [0, 20000, 40000, 60000].map((time) =>
+          activity(START + time, { nativeKind: mode, rms: 0.6 }));
+        const fixes = [59000, 78000].map((time, i) =>
+          location(START + time, 'gps', i * 0.001, { speedMps: speed }));
+        for (const [data, expected] of [
+          [rows, 'unknown'], [rows.concat(fixes), mode],
+          [rows.concat(location(START + 1000, 'gps', 0, { speedMps: speed })),
+            'unknown']
+        ]) {
+          const { api } = fixture(data, START + 83000);
+          assert.equal((await api.current('movement')).current.kind, expected);
+          const { slots } = await api.history(START, START + 80000, 'movement');
+          assert.equal(slots.at(-1).kind, expected);
+        }
+      }
+    });
+
+  it('disconnects only after three minutes from the first valid receipt',
+    async () => {
+      const report = activity(START, { rms: 8 });
+      const { api, state } = fixture([report], START + 23000);
+      const observed = await api.current('movement');
+      assert.equal(observed.schemaVersion, 2);
+      assert.equal(observed.current.measuredAt, START + 19960);
+      assert.equal(observed.current.receivedAt, report.srvCreated);
+      assert.ok(!Object.hasOwn(observed.current, 'validUntil'));
+
+      state.now = report.srvCreated + 130000;
+      state.rows.push({ ...report, _id: 'duplicate', srvCreated: state.now,
+        srvModified: state.now });
+      assert.deepEqual((await api.current('movement')).current,
+        observed.current);
+      state.now = report.srvCreated + 179999;
+      assert.equal((await api.current('movement')).current.kind, 'motion_high');
+      state.now++;
+      assert.equal((await api.current('movement')).status, 'stale');
+      assert.equal((await api.current('movement')).current, null);
+      const reloaded = fixture(state.rows, state.now);
+      assert.equal((await reloaded.api.current('movement')).status, 'stale');
+    });
+
+  it('uses a fresh unresolved observation and rejects an old backlog',
+    async () => {
+      const older = activity(START, { rms: 8 });
+      const fresh = activity(START + 20000, { rms: [0.03, 0.03, 0.03, 8] });
+      const late = activity(START + 40000, { rms: 8 });
+      const { api, state } = fixture([older], START + 23000);
+      assert.equal((await api.current('movement')).current.kind, 'motion_high');
+      state.rows.push(fresh);
+      state.now = START + 43000;
+      const observed = await api.current('movement');
+      assert.equal(observed.status, 'unknown');
+      assert.equal(observed.current.measuredAt, START + 39960);
+      late.srvCreated = START + 245000;
+      late.srvModified = late.srvCreated;
+      state.rows.push(late);
+      state.now = START + 246000;
+      assert.equal((await api.current('movement')).status, 'stale');
+    });
+
+  it('keeps the new phone current when old source reports arrive late',
+    async () => {
+      const original = activity(START, { rms: 8 });
+      const replacement = activity(START + 40000, { phone: 'replacement' });
+      const { api, state } = fixture([original, replacement], START + 63000);
+      const before = (await api.current('movement')).current;
+      assert.equal(before.receivedAt, replacement.srvCreated);
+      assert.equal(before.kind, 'stationary');
+
+      const late = activity(START + 20000, { rms: 8 });
+      const duplicate = { ...structuredClone(original), _id: 'old-retry' };
+      for (const row of [late, duplicate]) {
+        row.date = row.srvCreated = row.srvModified = START + 67000;
+        row.aapsActivity.reportedAt = row.date;
+      }
+      state.rows.push(late, duplicate);
+      state.now = START + 68000;
+      assert.deepEqual((await api.current('movement')).current, before);
+      const restarted = fixture(state.rows, state.now).api;
+      assert.deepEqual((await restarted.current('movement')).current, before);
+      const { slots } = await restarted.history(START, START + 60000,
+        'movement');
+      assert.deepEqual(slots.map(({ start }) => start),
+        Array.from({ length: 12 }, (_, i) => START + i * 5000));
+      assert.equal(slots[7].kind, 'motion_high');
+      assert.equal(slots.at(-1).kind, before.kind);
+    });
+
+  it('uses the history page for movement on both sides of a UTC boundary',
+    async () => {
+      const pageMs = 3 * 3600000;
+      const page = START - START % pageMs;
+      for (const at of [page + 3600000, page + pageMs - 20000]) {
+        const rows = [
+          activity(page + 600000, { rms: 0.10, nativeKind: 'still' }),
+          activity(at, { rms: 0.11 })
+        ];
+        const { api } = fixture(rows, at + 23000);
+        const { current } = await api.current('movement');
+        const { slots } = await api.history(at, at + 20000, 'movement');
+        const { receivedAt, ...observation } = current;
+        assert.equal(receivedAt, rows[1].srvCreated);
+        assert.equal(observation.kind, 'stationary');
+        assert.deepEqual(observation, slots.at(-1));
+      }
+    });
+
+  it('refreshes the previous page for a late but current observation',
+    async () => {
+      const pageMs = 3 * 3600000;
+      const boundary = START - START % pageMs;
+      const initial = activity(boundary - 40000);
+      const late = activity(boundary - 20000, { rms: 8, age: 6000 });
+      const { api, state } = fixture([initial], boundary + 3000);
+      const before = await api.current('movement');
+      assert.equal(before.current.kind, 'stationary');
+      state.rows.push(late);
+      state.now = boundary + 8000;
+      const { current } = await api.current('movement');
+      assert.equal(current.kind, 'motion_high');
+      assert.equal(current.receivedAt, late.srvCreated);
+      const { slots } = await api.history(boundary - 20000, boundary,
+        'movement');
+      assert.equal(slots.at(-1).kind, current.kind);
+    });
+
+  it('accepts a new receipt after the same phone corrects its clock',
+    async () => {
+      const original = activity(START + 20000, { seq: 8, rms: 8 });
+      const next = activity(START, { id: NEW_SESSION, seq: 9,
+        sessionReason: 'clock_correction' });
+      next.srvCreated = next.srvModified = START + 63000;
+      const { api, state } = fixture([original], START + 43000);
+      assert.equal((await api.current('movement')).current.kind, 'motion_high');
+      state.rows.push(next);
+      state.now = START + 64000;
+      const { current } = await api.current('movement');
+      assert.equal(current.kind, 'stationary');
+      assert.equal(current.measuredAt, START + 19960);
+      assert.equal(current.receivedAt, START + 63000);
+    });
+
+  it('keeps one source per slot if the replacement phone rewinds its clock',
+    async () => {
+      const original = activity(START, { rms: 8 });
+      const replacement = activity(START + 20000,
+        { phone: 'replacement', seq: 8, rms: 8 });
+      const corrected = activity(START, { phone: 'replacement',
+        id: NEW_SESSION, seq: 9, sessionReason: 'clock_correction' });
+      corrected.srvCreated = corrected.srvModified = START + 63000;
+      const { api } = fixture([original, replacement, corrected],
+        START + 64000);
+      const { current } = await api.current('movement');
+      assert.equal(current.kind, 'stationary');
+      assert.equal(current.receivedAt, corrected.srvCreated);
+      const { slots } = await api.history(START, START + 40000, 'movement');
+      assert.deepEqual(slots.map(({ start }) => start),
+        [START, START + 5000, START + 10000, START + 15000]);
+      assert.equal(slots.at(-1).kind, current.kind);
+    });
+
+  it('withholds a receipt in the future after a server clock correction',
+    async () => {
+      const report = activity(START, { rms: 8 });
+      report.srvCreated = START + 34000;
+      const { api, state } = fixture([report], START + 34001);
+      assert.equal((await api.current('movement')).status, 'available');
+      state.now = START + 33000;
+      const result = await api.current('movement');
+      assert.equal(result.status, 'unavailable');
+      assert.equal(result.current, null);
+      state.now = START + 35000;
+      assert.equal((await api.current('movement')).current.receivedAt,
+        report.srvCreated);
+    });
+
   it('requires independent motion for repeated native vehicle votes',
     async () => {
       const reports = [0, 20000, 40000].map((offset) =>
@@ -747,6 +975,12 @@ describe('Phone activity from devicestatus', () => {
         const { bins } = await api.summary(edges);
         assert.deepEqual(bins.map((bin) => [bin.kind, bin.missingMs]),
           [['stationary', 0], ['stationary', 3000]]);
+        const movement = (await api.current('movement')).current;
+        assert.equal(movement.receivedAt, first.srvCreated);
+        assert.equal(movement.kind, 'stationary');
+        const opts = await api.history(START, START + 20000, 'movement');
+        assert.equal(opts.algorithm, 'phone-movement-v4');
+        assert.equal(opts.slots.at(-1).kind, movement.kind);
         const plan = await collection.find({
           date: { $gte: START }, device: /^aaps-activity:\/\//
         }).hint(index).explain('executionStats');
@@ -763,6 +997,17 @@ describe('Phone activity from devicestatus', () => {
 });
 
 describe('Phone activity summary bins', () => {
+  it('keeps vehicle and generic travel in a shared transport bin', () => {
+    const slots = [{ start: 0, end: 5000, kind: 'vehicle' },
+      { start: 5000, end: 10000, kind: 'transport' }];
+    const coverage = { from: 0, to: 15000 };
+    assert.equal(summarize([0, 15000], coverage, slots, true)[0].kind,
+      'transport');
+    assert.equal(summarize([0, 15000], coverage, [
+      { ...slots[0], kind: 'bicycle' }, slots[1]
+    ], true)[0].kind, 'mixed');
+  });
+
   it('weighs each kind against the entire interval including missing time',
     () => {
       const edges = [0, 60000, 70000, 80000, 90000, 100000];

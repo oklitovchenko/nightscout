@@ -32,6 +32,7 @@ module.exports = function (d3, window, units, layout) {
     <div id="chartContainer">
       <div class="activity-cloud activity-badge" hidden>
         <img class="activity-cloud-icon" alt="" hidden>
+        <span class="activity-cloud-observation" hidden></span>
         <div class="activity-cloud-pills"></div>
       </div>
     </div>`;

@@ -222,7 +222,7 @@ describe('Phone activity read API', function () {
       ]);
     });
 
-  it('passes an explicit active movement opt-in for both history routes',
+  it('passes only scalar enabled profile flags to the activity service',
     async function () {
       const { app, bearer, ctx } = fixture();
       const headers = { authorization: 'Bearer ' + bearer };
@@ -230,11 +230,14 @@ describe('Phone activity read API', function () {
         ({ from, to, activeMotion });
       ctx.phoneActivity.summary = async (edges, signal, activeMotion) =>
         ({ edges, activeMotion });
+      ctx.phoneActivity.current = async (activeMotion) => ({ activeMotion });
       const paths = [`/history?from=${FROM}&to=${TO}`,
-        `/summary?edges=${FROM},${TO}`];
+        `/summary?edges=${FROM},${TO}`, '/current?unused=1'];
       for (const path of paths) {
         for (const [query, enabled] of [['', false], ['&activeMotion=1', true],
-          ['&activeMotion=1&activeMotion=1', false]]) {
+          ['&activeMotion=1&activeMotion=1', false],
+          ['&movement=1&activeMotion=1', 'movement'],
+          ['&movement=1&movement=1', false]]) {
           const response = await request(app, BASE + path + query, headers);
           assert.equal(response.status, 200);
           assert.equal(JSON.parse(response.body).activeMotion, enabled);
