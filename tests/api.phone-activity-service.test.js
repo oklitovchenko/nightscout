@@ -13,7 +13,7 @@ const NEW_SESSION = '00000000-0000-4000-8000-000000000002';
 function activity(start, options = {}) {
   const { phone = 'old', id = SESSION, seq = 1, age = 2000,
     sessionReason = 'observation_start', status = 'available',
-    rms = 0.03, still = false } = options;
+    rms = 0.03, magnitude = 9.81, still = false, nativeKind } = options;
   const end = start + 20000;
   const reportedAt = end + age;
   const telemetry = {
@@ -31,15 +31,19 @@ function activity(start, options = {}) {
         sampleCount: 125, firstAt: from, lastAt: measuredAt, spanMs: 4960,
         maxGapMs: 40, targetHz: 25, occupiedBins: 125, coverageRatio: 1,
         features: {
-          centeredRmsMps2: rms, magnitudeMeanMps2: 9.81,
+          centeredRmsMps2: Array.isArray(rms) ? rms[i] : rms,
+          magnitudeMeanMps2: magnitude,
           magnitudeVarianceMps4: 0.001, magnitudeMadMps2: 0.01,
           periodicity: null
         }
       };
       const available = status === 'available';
-      const native = available && still ? [{
+      const kind = nativeKind ?? (still ? 'still' : undefined);
+      const native = available && kind ? [{
         measuredAt, source: 'update',
-        candidates: [{ kind: 'still', type: 3, score: 95 }]
+        candidates: [{
+          kind, type: { vehicle: 0, still: 3, walk: 7 }[kind], score: 95
+        }]
       }] : [];
       return {
         start: from, end: to, quality: available ? 'complete' : 'missing',
@@ -115,6 +119,210 @@ function fixture(rows, now) {
 }
 
 describe('Phone activity from devicestatus', () => {
+  it('requires independent motion for repeated native vehicle votes',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const stationary = [14000, 34000, 54000].map((offset) =>
+        location(START + offset, 'gps', 0, { speedMps: 0.1 }));
+      for (const gps of [[], stationary]) {
+        const { api } = fixture(reports.concat(gps), START + 63000);
+        assert.notEqual((await api.current()).current?.kind, 'transport');
+      }
+      const coarse = location(START + 19000, 'gps', 0,
+        { speedMps: 12, accuracyM: 100 });
+      const { api } = fixture(reports.concat(coarse), START + 63000);
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('holds corroborated transport without renewing the original GPS time',
+    async () => {
+      const reports = [0, 20000, 40000, 60000, 80000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const fix = location(START + 19000, 'gps', 0, { speedMps: 13 });
+      const { api, state } = fixture(reports.concat(fix), START + 63000);
+      const first = await api.current();
+      assert.equal(first.current.kind, 'transport');
+      assert.equal(first.current.activity, 'unknown');
+      state.now = START + 83000;
+      const continued = await api.current();
+      assert.equal(continued.current.kind, 'transport');
+      assert.equal(continued.current.validUntil, START + 94000);
+      state.now = START + 94001;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+      state.now = START + 103000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('keeps independent GPS transport through the GPS expiry with votes',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const last = reports.at(-1).aapsActivity.current.native[0];
+      last.measuredAt = START + 55001;
+      const fixes = [39000, 59800].map((offset) =>
+        location(START + offset, 'gps', 0, { speedMps: 13 }));
+      const { api, state } = fixture(reports.concat(fixes), START + 63000);
+      assert.equal((await api.current()).current.validUntil, START + 89800);
+      state.now = START + 86000;
+      assert.equal((await api.current()).current.kind, 'transport');
+      state.now = START + 89800;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('can corroborate vehicle votes with speedless GPS displacement',
+    async () => {
+      const rows = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      rows.push(location(START + 14000, 'gps', 0, { accuracyM: 45 }),
+        location(START + 34000, 'gps', 0.003, { accuracyM: 45 }));
+      const { api } = fixture(rows, START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+    });
+
+  it('does not retain fused transport across a GPS source change',
+    async () => {
+      const rows = [0, 20000, 40000, 60000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      rows.push(location(START + 19000, 'gps', 0, { speedMps: 13 }));
+      const { api, state } = fixture(rows, START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+      state.rows.push(location(START + 74000, 'replacement', 0,
+        { accuracyM: 100 }));
+      state.now = START + 83000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('retracts fused transport when its GPS observation becomes ambiguous',
+    async () => {
+      const rows = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      rows.push(location(START + 19000, 'gps', 0, { speedMps: 13 }));
+      const { api, state } = fixture(rows, START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+      const alternate = location(START + 19000, 'gps', 0.001);
+      state.rows.push({ ...alternate, _id: 'conflicting-original-fix' });
+      state.now = START + 68000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('retracts transport for a delayed stop before the current AAPS anchor',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const fix = location(START + 19000, 'gps', 0, { speedMps: 13 });
+      const { api, state } = fixture(reports.concat(fix), START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+      state.rows.push(...[34000, 54000].map((offset) =>
+        location(START + offset, 'gps', 0.001, { speedMps: 0.1 })));
+      state.now = START + 68000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('withholds transport after a GPS source change before new AAPS slots',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const fix = location(START + 39000, 'gps', 0, { speedMps: 13 });
+      const { api, state } = fixture(reports.concat(fix), START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+      state.rows.push(location(START + 65000, 'replacement', 0,
+        { accuracyM: 100 }));
+      state.now = START + 68000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+      const restarted = fixture(state.rows, state.now);
+      assert.notEqual((await restarted.api.current()).current?.kind,
+        'transport');
+    });
+
+  it('does not revive the old AAPS anchor with GPS after a stop',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const fix = location(START + 39000, 'gps', 0, { speedMps: 13 });
+      const { api, state } = fixture(reports.concat(fix), START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+      state.rows.push(...[64000, 74000].map((offset) =>
+        location(START + offset, 'gps', 0.001, { speedMps: 0.1 })));
+      state.now = START + 76000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+      state.rows.push(location(START + 81000, 'gps', 0.002, { speedMps: 13 }));
+      state.now = START + 87000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('drops a published transport verdict when new gait arrives',
+    async () => {
+      const rows = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      rows.push(location(START + 19000, 'gps', 0, { speedMps: 13 }));
+      const { api, state } = fixture(rows, START + 63000);
+      assert.equal((await api.current()).current.kind, 'transport');
+      state.rows.push(activity(START + 60000,
+        { nativeKind: 'walk', rms: 1 }));
+      state.now = START + 83000;
+      assert.notEqual((await api.current()).current?.kind, 'transport');
+    });
+
+  it('requires new GPS support after a conflicting AAPS slot',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle' }));
+      const fix = (offset) =>
+        location(START + offset, 'gps', (offset - 39000) * 0.00000012,
+          { speedMps: 13 });
+      const fixes = [39000, 59800].map(fix);
+      const gait = activity(START + 60000, { nativeKind: 'walk', rms: 1 });
+      const { slots, current } = gait.aapsActivity;
+      for (const slot of slots.slice(1)) slot.native = [];
+      current.native = [];
+      const ambiguous = structuredClone(gait);
+      ambiguous._id += ':conflict';
+      ambiguous.aapsActivity.slots[0].native = [];
+
+      for (const sawGait of [true, false]) {
+        const { api, state } = fixture(reports.concat(fixes), START + 63000);
+        assert.equal((await api.current()).current.kind, 'transport');
+        state.rows.push(gait);
+        if (sawGait) {
+          state.now = START + 83000;
+          assert.notEqual((await api.current()).current?.kind, 'transport');
+        }
+        state.rows.push(ambiguous);
+        state.now = START + 88000;
+        assert.notEqual((await api.current()).current?.kind, 'transport');
+        const restarted = fixture(state.rows, state.now);
+        assert.notEqual((await restarted.api.current()).current?.kind,
+          'transport');
+
+        state.rows.push(...[69000, 79000].map(fix));
+        state.now = START + 93000;
+        assert.equal((await api.current()).current.kind, 'transport');
+      }
+    });
+
+  it('can display strong phone motion without inferring gait or history',
+    async () => {
+      const { api } = fixture([
+        activity(START, { rms: [3, 2.5, 0.6, 4], magnitude: 15 })
+      ], START + 23000);
+      const { status, current } = await api.current();
+      assert.equal(status, 'available');
+      assert.equal(current.kind, 'active_motion');
+      assert.equal(current.activity, 'unknown');
+      assert.equal(current.reason, 'strong_phone_motion');
+      const historical = await api.history(START, START + 20000);
+      assert.ok(historical.slots.every(({ kind }) => kind === 'unknown'));
+    });
+
+  it('does not turn two brief peaks into a strong movement verdict',
+    async () => {
+      const { api } = fixture([
+        activity(START, { rms: [3, 0.2, 0.6, 4], magnitude: 15 })
+      ], START + 23000);
+      assert.equal((await api.current()).current.kind, 'unknown');
+    });
+
   it('shares one bounded load between concurrent readers', async () => {
     const { api, queries, state } = fixture([
       activity(START), activity(START + 20000), activity(START + 40000)

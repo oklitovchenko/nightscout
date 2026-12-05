@@ -35,6 +35,20 @@ Use the original timestamps. A poll cannot extend a measurement's lifetime.
 Polling about every 20 seconds is sufficient for the nominal AAPS cadence.
 Clear the indicator at expiry even between polls.
 
+`kind: "active_motion"` indicates sustained strong phone motion when
+there is insufficient evidence to classify gait. The response has
+`status: "available"`, `activity: "unknown"` and
+`reason: "strong_phone_motion"`. It applies to current state only.
+This kind does not identify a sport, posture or wearer activity.
+
+Vehicle transport can use corroborated Android vehicle observations when
+GPS independently supports travel. The original GPS support can last at
+most 75 seconds, and the confirming Android observation at most 30
+seconds. Repeated Android observations cannot renew GPS time. New gait,
+a vehicle exit or a credible GPS stop invalidates older transport.
+New GPS reports can revoke a verdict before the next Android motion
+report. Transport supported by GPS alone keeps its original GPS expiry.
+
 ## History
 
 `GET /api/v1/phone-activity/history?from=1800000055000&to=1800000065000`

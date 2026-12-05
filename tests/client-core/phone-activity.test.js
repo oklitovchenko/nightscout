@@ -58,6 +58,22 @@ describe('phone activity feed', function () {
   });
   afterEach(function () { feed.sync(null); });
 
+  it('accepts active movement for the current observation only', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
+    feed.sync(credentials);
+    sent[0].resolve({ schemaVersion: 1, status: 'available',
+      current: { kind: 'active_motion', activity: 'unknown',
+        reason: 'strong_phone_motion', measuredAt: now - 5000,
+        validUntil: now + 25000 } });
+    assert.equal(feed.current(), 'active_motion');
+
+    await afterLayout();
+    respondHistory(sent[1], ['active_motion']);
+    assert.equal(feed.history(), null);
+    assert.equal(feed.hasHistory(), false);
+    assert.equal(feed.current(), 'active_motion');
+  });
+
   it('requests server summaries for the exact visible cells', async () => {
     const edges = [now - 48 * HOUR, now - 3 * HOUR, now];
     feed.setHistoryWindow(edges);
@@ -542,6 +558,12 @@ describe('phone activity on the chart', function () {
       assert.deepStrictEqual(labels('.context-activity g'), []);
       assert.equal(overview.querySelector('[role="img"]'), null);
       assert.equal(glyph.alt, 'Walking');
+      kind = 'active_motion';
+      chart.renderActivity();
+      assert.equal(glyph.hidden, false);
+      assert.equal(glyph.alt, 'Active movement');
+      assert.equal(glyph.title, 'Active movement');
+      assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
       const iobNode = pills.find('.iob')[0];
       for (const motion of [null, 'disconnected']) {
         kind = motion;
