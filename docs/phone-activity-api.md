@@ -38,7 +38,8 @@ Clear the indicator at expiry even between polls.
 `kind: "active_motion"` indicates sustained strong phone motion when
 there is insufficient evidence to classify gait. The response has
 `status: "available"`, `activity: "unknown"` and
-`reason: "strong_phone_motion"`. It applies to current state only.
+`reason: "strong_phone_motion"`. History clients can request this kind
+explicitly.
 This kind does not identify a sport, posture or wearer activity.
 
 Vehicle transport can use corroborated Android vehicle observations when
@@ -91,6 +92,16 @@ windows and can legitimately differ for the same timestamp.
 `kind` is `walk`, `run`, `static_activity`, `stationary`, `unknown`,
 `walk_irregular`, `run_irregular`, `still_irregular`, `phone_resting`, or
 `transport`. `activity` is the underlying coarse activity class.
+Add `activeMotion=1` to accept the updated history algorithm
+`iphone-feature-temporal-v3`. It can also return `kind: "active_motion"`,
+`activity: "unknown"` and `reason: "strong_phone_motion"`.
+The fallback requires four consecutive usable five-second observations,
+including three strong slots and a strong final slot. Recent travel evidence
+blocks this fallback. Classified transport also blocks it for up to two
+minutes, unless credible GPS stops or repeated gait provide earlier evidence
+of a change. Only evidence measured before the end of a slot affects it.
+Omitting the parameter preserves the existing kind and reason vocabulary.
+
 An invalid history range returns HTTP 400, an authorization failure 401,
 and storage failure or archive saturation 503.
 
@@ -106,6 +117,8 @@ Pass one comma-separated `edges` parameter with 2 to 193 strictly increasing
 UTC epoch millisecond values. Adjacent edges describe a half-open interval.
 Unequal widths are supported. The maximum span is 48 hours. Encode the
 parameter with the client's usual URL encoding.
+Add `activeMotion=1` to include active movement in the duration totals,
+using the same classification as `history`.
 
 ```json
 {

@@ -58,7 +58,7 @@ describe('phone activity feed', function () {
   });
   afterEach(function () { feed.sync(null); });
 
-  it('accepts active movement for the current observation only', async () => {
+  it('accepts active movement for current and historical slots', async () => {
     feed.setHistoryWindow([now - HOUR, now]);
     feed.sync(credentials);
     sent[0].resolve({ schemaVersion: 1, status: 'available',
@@ -69,8 +69,8 @@ describe('phone activity feed', function () {
 
     await afterLayout();
     respondHistory(sent[1], ['active_motion']);
-    assert.equal(feed.history(), null);
-    assert.equal(feed.hasHistory(), false);
+    assert.equal(feed.history()[0].kind, 'active_motion');
+    assert.equal(feed.hasHistory(), true);
     assert.equal(feed.current(), 'active_motion');
   });
 
@@ -87,7 +87,8 @@ describe('phone activity feed', function () {
     await afterLayout();
     assert.ok(sent[1].url.endsWith('/summary'));
     assert.equal(sent[1].headers, credentials);
-    assert.deepStrictEqual(sent[1].data, { edges: edges.join(',') });
+    assert.deepStrictEqual(sent[1].data,
+      { edges: edges.join(','), activeMotion: '1' });
     respondHistory(sent[1], [null, 'walk_irregular']);
     assert.deepStrictEqual(feed.history(), [{
       index: 1, start: edges[1], end: edges[2], kind: 'walk_irregular'
@@ -555,6 +556,17 @@ describe('phone activity on the chart', function () {
       assert.equal(centers[1] - centers[0] - 40, 2);
       assert.match(historyIcons[0].getAttributeNS(
         'http://www.w3.org/1999/xlink', 'href'), /\/walk\.svg$/);
+      bins = bins.map(bin => ({ ...bin, kind: 'active_motion' }));
+      const originalWindow = client.phoneActivity.setHistoryWindow;
+      client.phoneActivity.setHistoryWindow = () => {};
+      chart.refreshActivity();
+      assert.ok(labels(focus).length);
+      assert.ok(labels(focus).every(label =>
+        label.startsWith('Active movement')));
+      assert.match(env.document.querySelector(focus + ' image')
+        .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+      /\/static_activity\.svg$/);
+      client.phoneActivity.setHistoryWindow = originalWindow;
       assert.deepStrictEqual(labels('.context-activity g'), []);
       assert.equal(overview.querySelector('[role="img"]'), null);
       assert.equal(glyph.alt, 'Walking');

@@ -303,7 +303,7 @@ describe('Phone activity from devicestatus', () => {
       }
     });
 
-  it('can display strong phone motion without inferring gait or history',
+  it('adds strong motion to opted-in history without inferring gait',
     async () => {
       const { api } = fixture([
         activity(START, { rms: [3, 2.5, 0.6, 4], magnitude: 15 })
@@ -315,6 +315,90 @@ describe('Phone activity from devicestatus', () => {
       assert.equal(current.reason, 'strong_phone_motion');
       const historical = await api.history(START, START + 20000);
       assert.ok(historical.slots.every(({ kind }) => kind === 'unknown'));
+
+      const from = START + 15000;
+      const to = START + 20000;
+      const enhanced = await api.history(from, to, true);
+      assert.deepEqual(enhanced.slots, [{
+        start: from, end: to, measuredAt: to - 40,
+        kind: 'active_motion', activity: 'unknown',
+        reason: 'strong_phone_motion'
+      }]);
+      const summary = await api.summary([from, to], undefined, true);
+      assert.deepEqual(summary.bins, [{
+        start: from, end: to, kind: 'active_motion',
+        missingMs: 0, unknownMs: 0
+      }]);
+      assert.equal((await api.summary([from, to])).bins[0].kind, 'unknown');
+    });
+
+  it('withholds historical strong motion across gaps and vehicle evidence',
+    async () => {
+      const rows = [
+        activity(START, { rms: 5, magnitude: 15 }),
+        activity(START + 40000, { rms: 5, magnitude: 15 }),
+        activity(START + 60000,
+          { rms: 5, magnitude: 15, nativeKind: 'vehicle' })
+      ];
+      const { api } = fixture(rows, START + 83000);
+      const history = await api.history(START, START + 80000, true);
+      const motionStarts = history.slots
+        .filter(({ kind }) => kind === 'active_motion')
+        .map(({ start }) => start - START);
+      assert.deepEqual(motionStarts, [15000, 55000]);
+      assert.deepEqual(history.gaps,
+        [{ from: START + 20000, to: START + 40000 }]);
+    });
+
+  it('withholds fallback after transport until a corroborated GPS stop',
+    async () => {
+      const rows = [0, 20000, 40000, 60000, 80000, 100000]
+        .map((offset) => activity(START + offset, offset < 60000
+          ? { nativeKind: 'vehicle', rms: 1 }
+          : { rms: 5, magnitude: 15 }));
+      rows.push(location(START + 18000, 'gps', 0, { speedMps: 13 }),
+        location(START + 38000, 'gps', 0.003, { speedMps: 13 }),
+        location(START + 58000, 'gps', 0.006, { speedMps: 13 }),
+        location(START + 90000, 'gps', 0.0065, { speedMps: 0 }),
+        location(START + 105000, 'gps', 0.0065, { speedMps: 0 }));
+      const { api } = fixture(rows, START + 123000);
+      const { slots } = await api.history(START, START + 120000, true);
+      assert.equal(slots.find((slot) => slot.end === START + 60000).kind,
+        'transport');
+      assert.equal(slots.find((slot) => slot.end === START + 90000).kind,
+        'unknown');
+      assert.equal(slots.find((slot) => slot.end === START + 115000).kind,
+        'active_motion');
+    });
+
+  it('uses transport evidence time when a stop precedes the slot end',
+    async () => {
+      const reports = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { nativeKind: 'vehicle', rms: 1 }));
+      const last = reports.at(-1).aapsActivity;
+      for (const slot of last.slots.slice(2)) slot.native = [];
+      last.current.native = [];
+      const motion = [60000, 80000].map((offset) =>
+        activity(START + offset, { rms: 5, magnitude: 15 }));
+      motion[0].aapsActivity.slots[0].native = [{
+        measuredAt: START + 60001, source: 'transition', transition: 'exit',
+        candidates: [{ kind: 'vehicle', type: 0 }]
+      }];
+      const travel = [[18000, 0, 13], [38000, 0.003, 13],
+        [47000, 0.0031, 0], [59000, 0.0031, 0]].map(
+        ([at, latitude, speedMps]) =>
+          location(START + at, 'gps', latitude, { speedMps }));
+      const { api } = fixture(reports.concat(motion, travel), START + 103000);
+      const from = START + 40000;
+      const to = START + 100000;
+      const old = await api.history(from, to);
+      const next = await api.history(from, to, true);
+      const at = (result, offset) =>
+        result.slots.find((slot) => slot.start === START + offset);
+      assert.equal(at(old, 55000).kind, 'transport');
+      assert.equal(at(next, 55000).kind, 'transport');
+      assert.equal(at(old, 80000).kind, 'unknown');
+      assert.equal(at(next, 80000).kind, 'active_motion');
     });
 
   it('does not turn two brief peaks into a strong movement verdict',
@@ -611,6 +695,31 @@ describe('Phone activity from devicestatus', () => {
       assert.equal(live.slots.length, 4);
       state.now += threeHours;
       assert.deepEqual(await api.history(probe, probe + 20000), live);
+    });
+
+  it('keeps both history versions stable across live and archive pages',
+    async () => {
+      const pageMs = 3 * 3600000;
+      const boundary = Math.floor(START / pageMs) * pageMs;
+      const from = boundary - 20000;
+      const to = boundary + 20000;
+      const rows = [from, boundary].map((at) =>
+        activity(at, { rms: 5, magnitude: 15 }));
+      const { api, state } = fixture(rows, to + 3000);
+      const legacy = await api.history(from, to);
+      const enhanced = await api.history(from, to, true);
+      assert.equal(legacy.algorithm, 'iphone-feature-temporal-v2');
+      assert.equal(enhanced.algorithm, 'iphone-feature-temporal-v3');
+      assert.ok(legacy.slots.every(({ kind }) => kind === 'unknown'));
+      const active = enhanced.slots.filter(({ kind }) =>
+        kind === 'active_motion').map(({ start }) => start);
+      assert.deepEqual(active,
+        [boundary - 5000, boundary, boundary + 5000,
+          boundary + 10000, boundary + 15000]);
+
+      state.now += pageMs;
+      assert.deepEqual(await api.history(from, to, true), enhanced);
+      assert.deepEqual(await api.history(from, to), legacy);
     });
 
   it('reads indexed MongoDB documents in the isolated CI database',
