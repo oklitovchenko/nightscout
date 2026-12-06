@@ -2,19 +2,34 @@
 
 The web client reads the authenticated
 [phone activity API](phone-activity-api.md).
-It shows the current classification while its original evidence remains fresh.
+It displays the server's current classification, including a compatible
+temporal continuation while the server confirms it.
 Historical activity occupies one row below the focus chart; the overview
 remains glucose-only and covers the last 48 hours.
 
 The client requests server summaries for the visible chart cells.
 History refreshes at most once a minute; changed ranges cancel old requests.
 Hidden pages pause requests.
-Expired, disabled or unauthorized current states clear the live indicator;
-missing and unknown intervals are not presented as stationary activity.
+After three minutes without a new eligible observation, the live motion
+icon becomes a connection indicator. Disabled and unauthorized states
+hide it. An unclassified current observation leaves the icon area blank
+and retains the receipt deadline.
 The activity display does not supply glucose readings or therapy inputs.
 
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
-History icons remain 40×40 pixels with a two-pixel gap.
+Full-size history icons are 40×40 pixels with a two-pixel gap.
+
+The icons shared with Sugar Glass use matching artwork. Phone motion
+levels show one to three bars, cycling has its own bike symbol, and the
+connection mark matches the G2 idle screen. History icons use the chart's
+time axis. With the detailed server response, tooltips list each measured
+class and its duration. Hover or tap a cell, or use Tab to enter the row
+and the arrow keys to move between marked cells. A majority class uses one
+icon. Without a majority, a cell with room shows distinct icons for its two
+longest measured classes. A narrower cell shows the longest class at a size that
+fits the cell. An empty cell has no icon. With older v4 responses, a partial
+movement band can still appear with a corner dot when a band lasts at least
+15 seconds.
 
 IOB and COB use the same typography as the glucose delta and age pills
 respectively. The current activity group prefers a column beside the icon

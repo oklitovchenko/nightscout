@@ -119,6 +119,35 @@ function fixture (authDefaultRoles = 'denied') {
 }
 
 describe('Phone activity read API', function () {
+  it('requires both scalar flags and existing read permission for breakdown',
+    async function () {
+      const { app, bearer, ctx } = fixture('readable');
+      const headers = { authorization: 'Bearer ' + bearer };
+      ctx.phoneActivity.current = async profile => ({ profile });
+      ctx.phoneActivity.history = async (from, to, profile) => ({ profile });
+      ctx.phoneActivity.summary = async (edges, signal, profile) =>
+        ({ profile });
+      for (const path of ['/current?x=1', `/history?from=${FROM}&to=${TO}`,
+        `/summary?edges=${FROM},${TO}`]) {
+        const optIn = BASE + path + '&movement=1&breakdown=1';
+        const blocked = await request(app, optIn);
+        assert.equal(blocked.status, 401);
+        assert.equal(blocked.headers['cache-control'], 'private, no-store');
+        for (const [query, profile] of [
+          ['&movement=1&breakdown=1', 'breakdown'],
+          ['&movement=1&breakdown=1&breakdown=1', 'movement'],
+          ['&movement=1&breakdown=0', 'movement'],
+          ['&breakdown=1&activeMotion=1', true],
+          ['&breakdown=1', false]
+        ]) {
+          const result = await request(app, BASE + path + query, headers);
+          assert.equal(result.status, 200);
+          assert.equal(result.headers['cache-control'], 'private, no-store');
+          assert.equal(JSON.parse(result.body).profile, profile);
+        }
+      }
+    });
+
   it('returns the same current result for existing client credentials',
     async function () {
       const { admin, app, bearer, calls, current, token } = fixture();

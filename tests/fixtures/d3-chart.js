@@ -30,11 +30,11 @@ module.exports = function (d3, window, units, layout) {
     <div style="width:900px"><div><div id="tooltip"></div></div></div>
     <div class="majorPills"></div><div class="minorPills"></div>
     <div id="chartContainer">
-      <div class="activity-cloud activity-badge" hidden>
+      <div class="activity-cloud" hidden>
         <img class="activity-cloud-icon" alt="" hidden>
-        <span class="activity-cloud-observation" hidden></span>
         <div class="activity-cloud-pills"></div>
       </div>
+      <div class="activity-history-details" aria-hidden="true" hidden></div>
     </div>`;
   // layout.width: the container width the next update() measures (default 900)
   client.layout = layout || {width: 900};

@@ -62,8 +62,8 @@ New vehicle observations can use a corroborating GPS measurement up to
 `GET /api/v1/phone-activity/current?movement=1` returns schema version 2.
 `serverTime` records the response time. A non-null `current` observation
 has `receivedAt` for its first server receipt and `measuredAt` for its
-original measurement. Display the observation with its measurement time
-or age. At three minutes after first receipt the response is `stale` with
+original measurement. Use measurement time to place observations on the
+chart. At three minutes after first receipt the response is `stale` with
 `current: null`. Repeated observations do not refresh that deadline.
 Observations arriving three minutes late or more cannot restore activity
 connection. A delayed report from a replaced phone can update its past
@@ -77,6 +77,27 @@ contribute to those three durations. The durations are available even
 when one activity does not describe the whole bin.
 Vehicle and unresolved travel also count together toward a generic
 transport majority. Cycling is kept distinct.
+
+### Detailed movement display
+
+Use `movement=1&breakdown=1` on the same three routes. This opt-in uses
+the v4 classifier, schema versions, credentials and freshness rules.
+
+- A fresh unclassified current observation has `status: "unknown"` and
+  `current.kind: null`. Its original timestamps preserve the connection
+  state. History uses `kind: null` for unclassified five-second slots.
+  A class confirmed by temporal inference is returned with its `inference`
+  metadata in either route.
+- Each summary bin includes `kindMs`, a sparse object with the exact
+  milliseconds assigned to each class inside the bin. For a minute split
+  evenly between walking and a vehicle, `kind` is `null` and `kindMs` is
+  `{"walk":30000,"vehicle":30000}`. Chart clients can present those actual
+  classes and durations.
+- `kind` names a majority class when one exists, including the merged
+  vehicle/transport majority. Otherwise it is `null`. `kindMs` keeps the
+  individual classes. Its durations plus `unknownMs` and
+  `missingMs` equal the bin duration. The corresponding three band totals
+  are also reported as `movementMs`.
 
 ## Current state
 

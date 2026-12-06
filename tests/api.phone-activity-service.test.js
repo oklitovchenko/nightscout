@@ -121,6 +121,38 @@ function fixture(rows, now) {
 }
 
 describe('Phone activity from devicestatus', () => {
+  it('keeps a fresh receipt without assigning an unresolved movement kind',
+    async () => {
+      const report = activity(START, { rms: [0.03, 0.03, 0.03, 8] });
+      const { api, state } = fixture([report], START + 23000);
+      const standard = await api.current('movement');
+      const detailed = await api.current('breakdown');
+      assert.equal(standard.status, 'unknown');
+      assert.equal(standard.current.kind, 'unknown');
+      assert.deepEqual(detailed, { ...standard,
+        current: { ...standard.current, kind: null } });
+
+      const end = START + 20000;
+      const history = await api.history(START, end, 'breakdown');
+      assert.deepEqual(history.slots.map(({ kind }) => kind),
+        ['stationary', 'stationary', 'stationary', null]);
+      assert.deepEqual(history.slots.at(-1), {
+        start: START + 15000, end, measuredAt: end - 40,
+        kind: null, activity: 'unknown', reason: 'unresolved_motion'
+      });
+      const { bins } = await api.summary([START, end], undefined, 'breakdown');
+      assert.deepEqual(bins[0], { start: START, end, kind: 'stationary',
+        missingMs: 0, unknownMs: 5000, kindMs: { stationary: 15000 },
+        movementMs: { low: 0, moderate: 0, high: 0 } });
+      const original = await api.summary([START, end], undefined, 'movement');
+      assert.equal(Object.hasOwn(original.bins[0], 'kindMs'), false);
+
+      state.now = report.srvCreated + 180000;
+      const stale = await api.current('breakdown');
+      assert.equal(stale.status, 'stale');
+      assert.equal(stale.current, null);
+    });
+
   it('uses the same movement bands for observed state and history',
     async () => {
       for (const [rms, kind, level] of [
@@ -226,6 +258,8 @@ describe('Phone activity from devicestatus', () => {
       assert.equal(current.inference.evidenceAt, START + 19960);
       assert.ok(current.inference.weight > 0.58 &&
         current.inference.weight < 0.60);
+      assert.deepEqual(await api.current('breakdown'),
+        await api.current('movement'));
       const history = await api.history(START, START + 40000, 'movement');
       assert.equal(history.slots.at(-1).kind, 'unknown');
 
@@ -240,6 +274,9 @@ describe('Phone activity from devicestatus', () => {
       const aged = await api.current('movement');
       assert.equal(aged.status, 'unknown');
       assert.equal(aged.current.inference, undefined);
+      assert.deepEqual(await api.current('breakdown'), {
+        ...aged, current: { ...aged.current, kind: null }
+      });
     });
 
   it('bridges observed ambiguity between matching gait observations',
@@ -262,8 +299,13 @@ describe('Phone activity from devicestatus', () => {
         });
       }
       assert.equal(history.slots.at(-1).inference, undefined);
+      assert.deepEqual(await api.history(from, to, 'breakdown'), history);
       const summary = await api.summary([from, to], undefined, 'movement');
       assert.equal(summary.bins[0].kind, 'walk');
+      const detailed = await api.summary([from, to], undefined, 'breakdown');
+      assert.deepEqual(detailed.bins, [
+        { ...summary.bins[0], kindMs: { walk: 20000 } }
+      ]);
       const old = await api.history(from, to);
       assert.ok(old.slots.every((slot) => slot.inference === undefined));
     });
@@ -287,6 +329,10 @@ describe('Phone activity from devicestatus', () => {
       const revised = await api.history(from, to, 'movement');
       assert.equal(revised.slots[1].kind, 'unknown');
       assert.ok(revised.slots.every((slot) => slot.inference === undefined));
+      const detailed = await api.history(from, to, 'breakdown');
+      assert.equal(detailed.slots[1].kind, null);
+      assert.equal(detailed.slots[1].measuredAt, revised.slots[1].measuredAt);
+      assert.ok(detailed.slots.every((slot) => slot.inference === undefined));
     });
 
   it('switches on a fresh stop and leaves the transition unfilled',
@@ -385,6 +431,10 @@ describe('Phone activity from devicestatus', () => {
       state.rows.push(location(START + 73000, 'gps', 0.001, { speedMps: 0.1 }));
       state.now = START + 76000;
       assert.equal((await api.current('movement')).current.kind, 'unknown');
+      const detailed = await api.current('breakdown');
+      assert.equal(detailed.status, 'unknown');
+      assert.equal(detailed.current.kind, null);
+      assert.equal(detailed.current.receivedAt, first.receivedAt);
       state.now = first.receivedAt + 175000;
       const after = await api.current('movement');
       assert.equal(after.current.kind, 'unknown');
@@ -1172,6 +1222,8 @@ describe('Phone activity from devicestatus', () => {
       const { api, state } = fixture(rows, to + 3000);
       const legacy = await api.history(from, to);
       const enhanced = await api.history(from, to, true);
+      const edges = [from, boundary, to];
+      const detailed = await api.summary(edges, undefined, 'breakdown');
       assert.equal(legacy.algorithm, 'iphone-feature-temporal-v2');
       assert.equal(enhanced.algorithm, 'iphone-feature-temporal-v3');
       assert.ok(legacy.slots.every(({ kind }) => kind === 'unknown'));
@@ -1184,6 +1236,8 @@ describe('Phone activity from devicestatus', () => {
       state.now += pageMs;
       assert.deepEqual(await api.history(from, to, true), enhanced);
       assert.deepEqual(await api.history(from, to), legacy);
+      assert.deepEqual(await api.summary(edges, undefined, 'breakdown'),
+        detailed);
     });
 
   it('reads indexed MongoDB documents in the isolated CI database',
@@ -1218,6 +1272,9 @@ describe('Phone activity from devicestatus', () => {
         const opts = await api.history(START, START + 20000, 'movement');
         assert.equal(opts.algorithm, 'phone-movement-v4');
         assert.equal(opts.slots.at(-1).kind, movement.kind);
+        const detailed = await api.summary(edges, undefined, 'breakdown');
+        assert.deepEqual(detailed.bins.map(({ kindMs }) => kindMs),
+          [{ stationary: 15000 }, { stationary: 5000 }]);
         const plan = await collection.find({
           date: { $gte: START }, device: /^aaps-activity:\/\//
         }).hint(index).explain('executionStats');
@@ -1240,6 +1297,31 @@ describe('Phone activity from devicestatus', () => {
 });
 
 describe('Phone activity summary bins', () => {
+  it('returns exact classified durations without a mixed or unknown kind',
+    () => {
+      const slots = [
+        { start: 0, end: 25000, kind: 'walk' },
+        { start: 25000, end: 50000, kind: 'vehicle' },
+        { start: 55000, end: 90000, kind: null },
+        { start: 90000, end: 100000, kind: 'motion_high' },
+        { start: 100000, end: 120000, kind: 'bicycle' }
+      ];
+      const bins = summarize([0, 50000, 95000, 120000, 130000],
+        { from: 5000, to: 120000 }, slots, true, true);
+      assert.deepEqual(bins.map(
+        ({ kind, kindMs, missingMs, unknownMs, movementMs }) =>
+          [kind, kindMs, missingMs, unknownMs, movementMs.high]), [
+        [null, { walk: 20000, vehicle: 25000 }, 5000, 0, 0],
+        [null, { motion_high: 5000 }, 5000, 35000, 5000],
+        ['bicycle', { motion_high: 5000, bicycle: 20000 }, 0, 0, 5000],
+        [null, {}, 10000, 0, 0]
+      ]);
+      const legacy = summarize([0, 50000], { from: 5000, to: 50000 },
+        slots.slice(0, 2), true)[0];
+      assert.equal(legacy.kind, 'mixed');
+      assert.equal(Object.hasOwn(legacy, 'kindMs'), false);
+    });
+
   it('keeps vehicle and generic travel in a shared transport bin', () => {
     const slots = [{ start: 0, end: 5000, kind: 'vehicle' },
       { start: 5000, end: 10000, kind: 'transport' }];
