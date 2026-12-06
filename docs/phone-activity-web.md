@@ -18,6 +18,8 @@ The activity display does not supply glucose readings or therapy inputs.
 
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
 Full-size history icons are 40×40 pixels with a two-pixel gap.
+Movement bars and human figures use a tighter viewport in the history row
+so they stay legible in paired cells.
 
 The icons shared with Sugar Glass use matching artwork. Phone motion
 levels show one to three bars, cycling has its own bike symbol, and the

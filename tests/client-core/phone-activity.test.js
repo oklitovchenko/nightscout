@@ -686,7 +686,8 @@ describe('phone activity on the chart', function () {
     const mark = () => layer.select('[role="img"]').node();
     const images = () => Array.from(mark().querySelectorAll('image'), node => [
       node.getAttributeNS('http://www.w3.org/1999/xlink', 'href').split('/').pop(),
-      Number(node.getAttribute('x')), Number(node.getAttribute('width'))
+      Number(node.parentNode.getAttribute('x')),
+      Number(node.parentNode.getAttribute('width'))
     ]);
     const label = 'Cycling · 27 sec, Walking · 27 sec, ' +
       'Phone movement · low · 1/3 · 0.001 sec';
@@ -714,6 +715,18 @@ describe('phone activity on the chart', function () {
     assert.deepStrictEqual(images(),
       [['walk.svg', -20, 19], ['bicycle.svg', 1, 19]]);
     assert.match(mark().getAttribute('aria-label'), /Irregular walking · 18 sec/);
+
+    for (const band of ['motion_low', 'motion_moderate', 'motion_high']) {
+      bins[0].kindDurations = [['walk', 30000], [band, 30000]];
+      draw();
+      assert.deepStrictEqual(images(),
+        [['walk.svg', -20, 19], [band + '.svg', 1, 19]]);
+      const [person, bars] = mark().querySelectorAll('.activity-history-icon');
+      assert.equal(person.getAttribute('viewBox'), '4 1 14 22');
+      assert.equal(bars.getAttribute('viewBox'), '3 4 15 17');
+      assert.equal(bars.getAttribute('height'), '40');
+      assert.equal(bars.querySelector('image').getAttribute('width'), '22');
+    }
   });
 
   it('shows history under the focus and live motion with IOB/COB', () => {
@@ -755,7 +768,7 @@ describe('phone activity on the chart', function () {
       assert.ok(labels(focus).every(label => label === 'Walking'));
       const historyIcons = env.document.querySelectorAll(focus + ' image');
       assert.ok(Array.from(historyIcons).every(image =>
-        image.getAttribute('height') === '40'));
+        image.parentNode.getAttribute('height') === '40'));
       const centers = Array.from(env.document.querySelectorAll(focus), node =>
         Number(node.getAttribute('transform').match(/^translate\(([^,]+)/)[1]));
       assert.equal(centers[1] - centers[0] - 40, 2);
