@@ -43,7 +43,7 @@ function activity(start, options = {}) {
       const native = available && kind ? [{
         measuredAt, source: 'update',
         candidates: [{
-          kind, type: { vehicle: 0, bicycle: 1, still: 3, walk: 7,
+          kind, type: { vehicle: 0, bicycle: 1, on_foot: 2, still: 3, walk: 7,
             run: 8 }[kind], score: 95
         }]
       }] : [];
@@ -211,6 +211,242 @@ describe('Phone activity from devicestatus', () => {
       const reloaded = fixture(state.rows, state.now);
       assert.equal((await reloaded.api.current('movement')).status, 'stale');
     });
+
+  it('decays continued walking without renewing its supporting observation',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 20000, { rms: 0.15 });
+      const { api, state } = fixture([walk, weak], START + 43000);
+      const { status, current } = await api.current('movement');
+      assert.equal(status, 'available');
+      assert.equal(current.kind, 'walk');
+      assert.equal(current.measuredAt, START + 39960);
+      assert.equal(current.receivedAt, weak.srvCreated);
+      assert.equal(current.inference.method, 'continuity');
+      assert.equal(current.inference.evidenceAt, START + 19960);
+      assert.ok(current.inference.weight > 0.58 &&
+        current.inference.weight < 0.60);
+      const history = await api.history(START, START + 40000, 'movement');
+      assert.equal(history.slots.at(-1).kind, 'unknown');
+
+      state.rows.push({ ...weak, _id: 'weak-copy',
+        srvCreated: START + 48000, srvModified: START + 48000 });
+      state.now = START + 50000;
+      const lower = (await api.current('movement')).current;
+      assert.equal(lower.inference.evidenceAt, current.inference.evidenceAt);
+      assert.equal(lower.receivedAt, current.receivedAt);
+      assert.ok(lower.inference.weight < current.inference.weight);
+      state.now = START + 67000;
+      const aged = await api.current('movement');
+      assert.equal(aged.status, 'unknown');
+      assert.equal(aged.current.inference, undefined);
+    });
+
+  it('bridges observed ambiguity between matching gait observations',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 20000, {
+        rms: [0.15, 0.15, 1, 1],
+        nativeKind: ['on_foot', 'on_foot', 'walk', 'walk']
+      });
+      const { api } = fixture([walk, weak], START + 43000);
+      const from = START + 20000;
+      const to = START + 40000;
+      const history = await api.history(from, to, 'movement');
+      assert.deepEqual(history.slots.map(({ kind }) => kind),
+        ['walk', 'walk', 'walk', 'walk']);
+      for (const slot of history.slots.slice(0, 3)) {
+        assert.deepEqual(slot.inference, {
+          method: 'fixed_lag', evidenceAt: START + 19960,
+          confirmedAt: START + 39960
+        });
+      }
+      assert.equal(history.slots.at(-1).inference, undefined);
+      const summary = await api.summary([from, to], undefined, 'movement');
+      assert.equal(summary.bins[0].kind, 'walk');
+      const old = await api.history(from, to);
+      assert.ok(old.slots.every((slot) => slot.inference === undefined));
+    });
+
+  it('revises a historical gait bridge when conflicting GPS arrives late',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 20000, {
+        rms: [0.15, 0.15, 1, 1],
+        nativeKind: ['on_foot', 'on_foot', 'walk', 'walk']
+      });
+      const { api, state } = fixture([walk, weak], START + 43000);
+      const from = START + 20000;
+      const to = START + 40000;
+      const first = await api.history(from, to, 'movement');
+      assert.equal(first.slots[1].inference?.method, 'fixed_lag');
+      const late = location(START + 27000, 'gps', 0, { speedMps: 12 });
+      late.srvCreated = START + 47000;
+      state.rows.push(late);
+      state.now = START + 49000;
+      const revised = await api.history(from, to, 'movement');
+      assert.equal(revised.slots[1].kind, 'unknown');
+      assert.ok(revised.slots.every((slot) => slot.inference === undefined));
+    });
+
+  it('switches on a fresh stop and leaves the transition unfilled',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const stop = activity(START + 20000,
+        { rms: [0.15, 0.15, 0.03, 0.03] });
+      const { api } = fixture([walk, stop], START + 43000);
+      assert.equal((await api.current('movement')).current.kind, 'stationary');
+      const history = await api.history(START + 20000, START + 40000,
+        'movement');
+      assert.deepEqual(history.slots.map(({ kind }) => kind),
+        ['unknown', 'unknown', 'stationary', 'stationary']);
+    });
+
+  it('leaves missing and incompatible observed slots out of smoothing',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      for (const missing of [false, true]) {
+        const next = activity(START + 20000, {
+          rms: [0.15, 0.15, 1, 1],
+          nativeKind: ['on_foot', 'on_foot', 'walk', 'walk']
+        });
+        const [boundary] = next.aapsActivity.slots;
+        if (missing) {
+          boundary.quality = 'missing';
+          boundary.accelerometer = null;
+          boundary.native = [];
+          delete boundary.measuredAt;
+        } else {
+          boundary.native[0].candidates = [{ kind: 'vehicle', type: 0,
+            score: 95 }];
+        }
+        const { api } = fixture([walk, next], START + 43000);
+        const { slots } = await api.history(START + 20000, START + 40000,
+          'movement');
+        assert.equal(slots[0].kind, 'unknown');
+        assert.equal(slots[1].kind, 'unknown');
+        assert.ok(slots.every((slot) => slot.inference === undefined));
+      }
+    });
+
+  it('withdraws carried gait when a new GPS fix follows the anchor',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 20000, { rms: 0.15 });
+      const { api, state } = fixture([walk, weak], START + 43000);
+      assert.equal((await api.current('movement')).current.kind, 'walk');
+      state.rows.push(location(START + 44000, 'gps', 0, { speedMps: 12 }));
+      state.now = START + 49000;
+      const { current } = await api.current('movement');
+      assert.equal(current.kind, 'unknown');
+      assert.equal(current.measuredAt, START + 39960);
+    });
+
+  it('does not resume gait after a later coarse GPS fix obscures travel',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 20000, { rms: 0.15 });
+      const { api, state } = fixture([walk, weak], START + 43000);
+      assert.equal((await api.current('movement')).current.kind, 'walk');
+      state.rows.push(location(START + 44000, 'gps', 0, { speedMps: 12 }));
+      state.now = START + 49000;
+      assert.equal((await api.current('movement')).current.kind, 'unknown');
+      state.rows.push(location(START + 52000, 'gps', 0,
+        { speedMps: 0, accuracyM: 100 }));
+      state.now = START + 54000;
+      assert.equal((await api.current('movement')).current.kind, 'unknown');
+      const restarted = fixture(state.rows, state.now).api;
+      assert.equal((await restarted.current('movement')).current.kind,
+        'unknown');
+    });
+
+  it('withholds carried walking after an incompatible movement burst',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const burst = activity(START + 20000, { rms: [0.15, 0.15, 0.15, 8] });
+      const { api } = fixture([walk, burst], START + 43000);
+      const { current } = await api.current('movement');
+      assert.equal(current.kind, 'unknown');
+      assert.equal(current.inference, undefined);
+    });
+
+  it('keeps a confirmed stop until the contradicted vehicle slot expires',
+    async () => {
+      const rows = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { rms: 0.6, nativeKind: 'vehicle' }));
+      const fixes = [37000, 59000].map((offset, i) =>
+        location(START + offset, 'gps', i * 0.001, { speedMps: 13 }));
+      const { api, state } = fixture(rows.concat(fixes), START + 63000);
+      const first = (await api.current('movement')).current;
+      assert.equal(first.kind, 'vehicle');
+      state.rows.push(location(START + 62000, 'gps', 0.001, { speedMps: 0.1 }));
+      state.now = START + 68000;
+      assert.equal((await api.current('movement')).current.kind, 'vehicle');
+      state.rows.push(location(START + 73000, 'gps', 0.001, { speedMps: 0.1 }));
+      state.now = START + 76000;
+      assert.equal((await api.current('movement')).current.kind, 'unknown');
+      state.now = first.receivedAt + 175000;
+      const after = await api.current('movement');
+      assert.equal(after.current.kind, 'unknown');
+      assert.equal(after.current.measuredAt, first.measuredAt);
+      state.now = first.receivedAt + 180000;
+      assert.equal((await api.current('movement')).status, 'stale');
+    });
+
+  it('withdraws directly classified travel when the GPS source changes',
+    async () => {
+      const rows = [0, 20000, 40000].map((offset) =>
+        activity(START + offset, { rms: 0.6, nativeKind: 'vehicle' }));
+      const fixes = [37000, 59000].map((offset, i) =>
+        location(START + offset, 'gps', i * 0.001, { speedMps: 13 }));
+      const { api, state } = fixture(rows.concat(fixes), START + 63000);
+      assert.equal((await api.current('movement')).current.kind, 'vehicle');
+      state.rows.push(location(START + 65000, 'replacement', 40,
+        { speedMps: 0.1 }));
+      state.now = START + 69000;
+      assert.equal((await api.current('movement')).current.kind, 'unknown');
+    });
+
+  it('keeps the measured vehicle slot when its inputs age after classification',
+    async () => {
+      const reports = [0, 20000, 40000, 60000].map((offset) =>
+        activity(START + offset, { rms: 0.6, nativeKind: 'vehicle' }));
+      const early = location(START + 19000, 'gps', 0, { speedMps: 13 });
+      const gps = fixture(reports.concat(early), START + 83000);
+      const first = (await gps.api.current('movement')).current;
+      assert.equal(first.kind, 'vehicle');
+      gps.state.now = START + 95000;
+      assert.deepEqual((await gps.api.current('movement')).current, first);
+
+      const recent = location(START + 79000, 'gps', 0, { speedMps: 13 });
+      const native = fixture(reports.concat(recent), START + 83000);
+      const original = (await native.api.current('movement')).current;
+      assert.equal(original.kind, 'vehicle');
+      native.state.now = START + 110000;
+      assert.deepEqual((await native.api.current('movement')).current,
+        original);
+      native.state.now = original.receivedAt + 180000;
+      const expired = await native.api.current('movement');
+      assert.equal(expired.status, 'stale');
+      assert.equal(expired.current, null);
+    });
+
+  it('revises an observed gap across a UTC page boundary', async () => {
+    const page = 3 * 60 * 60 * 1000;
+    const boundary = Math.ceil(START / page) * page;
+    const prior = activity(boundary - 20000, {
+      rms: [1, 1, 0.15, 0.15],
+      nativeKind: ['walk', 'walk', 'on_foot', 'on_foot']
+    });
+    const { api, state } = fixture([prior], boundary + 3000);
+    const early = await api.history(boundary - 10000, boundary, 'movement');
+    assert.ok(early.slots.every(({ kind }) => kind === 'unknown'));
+    state.rows.push(activity(boundary, { rms: 1, nativeKind: 'walk' }));
+    state.now = boundary + 23000;
+    const later = await api.history(boundary - 10000, boundary, 'movement');
+    assert.ok(later.slots.every((slot) =>
+      slot.kind === 'walk' && slot.inference?.method === 'fixed_lag'));
+  });
 
   it('uses a fresh unresolved observation and rejects an old backlog',
     async () => {
@@ -967,7 +1203,8 @@ describe('Phone activity from devicestatus', () => {
         const index = await collection.createIndex({ date: -1, device: 1 });
         const first = activity(START);
         await collection.insertOne(first);
-        const api = createPhoneActivity(() => collection, () => START + 23000);
+        let now = START + 23000;
+        const api = createPhoneActivity(() => collection, () => now);
         const report = await api.current();
         assert.equal(report.current.measuredAt, START + 19960);
         assert.equal((await api.history(START, START + 20000)).slots.length, 4);
@@ -986,6 +1223,12 @@ describe('Phone activity from devicestatus', () => {
         }).hint(index).explain('executionStats');
         assert.equal(plan.executionStats.nReturned, 1);
         assert.equal(plan.executionStats.totalKeysExamined, 1);
+        await collection.insertOne(activity(START + 20000, { rms: 0.11 }));
+        now = START + 43000;
+        const continued = (await api.current('movement')).current;
+        assert.equal(continued.kind, 'stationary');
+        assert.equal(continued.inference.method, 'continuity');
+        assert.equal(continued.inference.evidenceAt, first.date - 2040);
       } finally {
         try {
           if (collection) await collection.drop();

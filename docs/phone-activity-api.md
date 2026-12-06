@@ -13,8 +13,33 @@ Append `movement=1` to `/current`, `/history`, and `/summary` for
 including the `activeMotion=1` history and summary option.
 
 Current and retrospective classifications use the same fixed UTC history
-page. Gait and motion bands use up to a minute of consecutive slots. Gaps
-and conflicting slots break continuity.
+page and base classifier. Gait and motion bands use up to a minute of
+consecutive slots. Gaps and conflicting slots break continuity.
+
+An observed but unresolved current slot can continue a compatible,
+confirmed non-travel class. Support halves every 30 seconds from the
+last direct measurement and the class is withdrawn below 0.35. A new
+classified slot replaces the previous state immediately. Missing slots,
+opposing movement, travel evidence and source changes end continuation.
+Computed results and repeated reports cannot refresh support. A fresh
+unclassified response can still have a live connection. Travel requires
+fresh GPS support at classification time. A credible stop after the
+measurement or a GPS source change revokes the travel observation.
+Direct classifications use the receipt deadline. The decay applies to
+continued classes.
+
+History can refine an unresolved observed interval when the same direct
+class brackets it within 20 seconds and all intervening slots support
+continuity. A trace can therefore be clarified across UTC pages. The
+actual measurements, class changes, and gaps retain their timestamps.
+Current replies use only causal inference and keep the latest measured
+and first receipt times distinct from the supporting observation.
+
+Inferred slots can include an optional `inference` object. For
+`method: "continuity"`, `evidenceAt` is the original class measurement
+and `weight` is an uncalibrated score. For `method: "fixed_lag"`,
+`evidenceAt` and `confirmedAt` are the previous and following direct
+measurements. The kind and reason vocabulary stays the same.
 
 | Kind | Evidence |
 | --- | --- |
