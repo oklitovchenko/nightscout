@@ -219,37 +219,45 @@ describe('phone activity feed', function () {
     assert.equal(feed.signal()[0].measuredMs, 0);
   });
 
-  it('keeps the three minutes ending at the latest fresh RMS measurement', () => {
+  it('requests five server averages ending at the latest fresh RMS', () => {
     feed.setCurrentRmsVisible(true);
     feed.sync(credentials);
     sent[0].resolve(observed('walk', now - 40));
     const raw = sent[1];
     assert.ok(raw.url.endsWith('/signal'));
     const { from, to } = raw.data;
-    assert.deepStrictEqual(raw.data, { from: now - 4 * MINUTE, to: now });
+    assert.deepStrictEqual(raw.data, { from: now - MINUTE, to: now });
     raw.resolve({ from, to, schemaVersion: 1, unit: 'm/s²', slots: [
       { start: to - 5000, end: to, measuredAt: to - 40, rmsMps2: 0 },
       { start: to - 10000, end: to - 5000, measuredAt: to - 5030, rmsMps2: 8 },
-      { start: to - 185000, end: to - 180000, measuredAt: to - 180040, rmsMps2: 2 },
-      { start: to - 190000, end: to - 185000, measuredAt: to - 185040, rmsMps2: 3 },
       { start: to, end: to + 5000, measuredAt: to + 50, rmsMps2: 9 }
     ] });
-    assert.equal(feed.currentRms().rmsMps2, 0);
+    const summary = sent[2];
+    assert.deepStrictEqual(summary.data, {
+      edges: Array.from({ length: 6 }, (_, i) =>
+        to - 40 - 3 * MINUTE + i * 36000).join(',')
+    });
+    respondSignal(summary, [{ mean: 0 }, null, { mean: 1 }, null,
+      { mean: 3, peak: 8 }]);
     assert.equal(feed.currentRms().measuredAt, to - 40);
     assert.equal(feed.currentRms().start, to - 40 - 3 * MINUTE);
-    assert.equal(feed.currentRms().slots.length, 3);
+    assert.deepStrictEqual(feed.currentRms().bins.map(bin => bin.meanRmsMps2),
+      [0, null, 1, null, 3]);
     now += MINUTE - 40;
     assert.equal(feed.currentRms(), null);
 
     feed.sync(credentials);
     const next = sent.findLast(xhr => xhr.url.endsWith('/signal'));
     assert.notEqual(next, raw);
-    feed.sync(null);
-    assert.equal(next.aborted, true);
     next.resolve({ ...next.data, schemaVersion: 1, unit: 'm/s²', slots: [
       { start: next.data.to - 5000, end: next.data.to,
         measuredAt: next.data.to - 40, rmsMps2: 9 }
     ] });
+    const pending = sent.at(-1);
+    assert.ok(pending.data.edges);
+    feed.sync(null);
+    assert.equal(pending.aborted, true);
+    respondSignal(pending, [{ mean: 1 }, null, null, null, { mean: 9 }]);
     assert.equal(feed.currentRms(), null);
   });
 
@@ -267,11 +275,13 @@ describe('phone activity feed', function () {
         kind: 'walk' } });
     const raw = fake.sent[1];
     assert.deepStrictEqual(raw.data,
-      { from: serverTime - 4 * MINUTE, to: serverTime });
+      { from: serverTime - MINUTE, to: serverTime });
     const last = { start: serverTime - 5000, end: serverTime,
       measuredAt: serverTime - 40, rmsMps2: 2 };
     raw.resolve({ ...raw.data, schemaVersion: 1, unit: 'm/s²', slots: [last] });
-    assert.equal(feed.currentRms().rmsMps2, 2);
+    const summary = fake.sent.at(-1);
+    respondSignal(summary, Array(5).fill({ mean: 2 }));
+    assert.equal(feed.currentRms().bins.at(-1).meanRmsMps2, 2);
     now = serverTime - 30000;
     elapsed = 20000;
     feed.sync(credentials);
@@ -279,7 +289,31 @@ describe('phone activity feed', function () {
     assert.equal(retry.data.to, serverTime + elapsed);
     retry.resolve({ ...retry.data, schemaVersion: 1, unit: 'm/s²',
       slots: [last] });
+    assert.equal(fake.sent.filter(xhr => xhr.data.edges).length, 1);
     elapsed = MINUTE - 40;
+    assert.equal(feed.currentRms(), null);
+  });
+
+  it('clears the mini chart if a bin response withdraws the anchor sample', () => {
+    function resolveRaw () {
+      const raw = sent.findLast(xhr => xhr.data.to !== undefined);
+      const end = raw.data.to;
+      raw.resolve({ ...raw.data, schemaVersion: 1, unit: 'm/s²', slots: [
+        { start: end - 5000, end, measuredAt: end - 40, rmsMps2: 1 }
+      ] });
+    }
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    resolveRaw();
+    respondSignal(sent.at(-1), [null, null, null, null, { mean: 1 }]);
+    assert.equal(feed.currentRms().measuredAt, now - 40);
+    now += 20000;
+    feed.sync(credentials);
+    resolveRaw();
+    const summary = sent.findLast(xhr => xhr.data.edges);
+    assert.equal(feed.currentRms().measuredAt, now - 20040);
+    respondSignal(summary, [null, null, { mean: 2 }, null, null]);
     assert.equal(feed.currentRms(), null);
   });
 
@@ -1199,11 +1233,13 @@ describe('phone activity on the chart', function () {
         new Date(overviewEnd)];
       let kind = 'walk';
       const old = initialNow - 3 * MINUTE;
-      let rms = { rmsMps2: 1.25, start: old, measuredAt: initialNow,
-        slots: [
-          { start: old - 2000, end: old + 3000, rmsMps2: 0 },
-          { start: initialNow - 4000, end: initialNow + 1000, rmsMps2: 1.25 }
-        ] };
+      const averages = [0, null, null, null, 6];
+      let rms = { start: old, measuredAt: initialNow,
+        bins: averages.map((meanRmsMps2, index) => ({
+          start: old + index * 36000, end: old + (index + 1) * 36000,
+          meanRmsMps2, measuredMs: meanRmsMps2 === null ? 0 : 36000,
+          missingMs: meanRmsMps2 === null ? 36000 : 0
+        })) };
       let bins = [];
       client.phoneActivity = {
         current: () => kind, hasHistory: () => true, history: () => bins,
@@ -1293,27 +1329,25 @@ describe('phone activity on the chart', function () {
       assert.equal(glyph.title, 'Active movement');
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
       assert.equal(cloud.querySelector('.activity-cloud-observation'), null);
-      const reading = cloud.querySelector('.activity-cloud-rms');
       const trace = cloud.querySelector('.activity-cloud-rms-chart');
-      assert.equal(reading.hidden, false);
-      assert.equal(reading.textContent, 'RMS 1.25 m/s²');
+      assert.equal(cloud.querySelector('.activity-cloud-rms'), null);
       assert.equal(trace.hasAttribute('hidden'), false);
       assert.equal(trace.nextElementSibling, glyph);
       assert.equal(trace.getAttribute('aria-label'), 'RMS over the last 3 minutes');
       const [first, latest] = trace.querySelectorAll('.activity-cloud-rms-bar');
       assert.equal(trace.querySelectorAll('.activity-cloud-rms-bar').length, 2);
       assert.equal(+first.getAttribute('height'), 1);
-      assert.ok(+first.getAttribute('x') < 1);
-      assert.ok(+latest.getAttribute('x') > 90);
+      assert.equal(+first.getAttribute('x'), 1.5);
+      assert.ok(+first.getAttribute('width') > 15);
+      assert.ok(+latest.getAttribute('x') > 75);
       assert.ok(+latest.getAttribute('x') + +latest.getAttribute('width') < 96);
+      assert.equal(latest.dataset.intensity, 'high');
       for (const motion of ['motion_low', 'motion_moderate', 'motion_high']) {
         kind = motion;
-        rms = { ...rms, rmsMps2: 6 };
         chart.renderActivity();
         assert.equal(glyph.hidden, true);
         assert.equal(cloud.querySelector('svg.activity-cloud-icon'), null);
-        assert.equal(reading.textContent, 'RMS 6 m/s²');
-        assert.equal(reading.dataset.intensity, 'high');
+        assert.equal(trace.hasAttribute('hidden'), false);
       }
       for (const [motion, icon, title] of [
         ['bicycle', 'bicycle.svg', 'Cycling'],
@@ -1321,7 +1355,7 @@ describe('phone activity on the chart', function () {
       ]) {
         kind = motion;
         chart.renderActivity();
-        assert.equal(reading.hidden, false);
+        assert.equal(trace.hasAttribute('hidden'), false);
         assert.equal(glyph.getAttribute('src'),
           '/images/phone-activity/' + icon);
         assert.equal(glyph.title, title);
@@ -1329,7 +1363,6 @@ describe('phone activity on the chart', function () {
       const iobNode = pills.find('.iob')[0];
       rms = null;
       chart.renderActivity();
-      assert.equal(reading.hidden, true);
       assert.equal(trace.hasAttribute('hidden'), true);
       for (const motion of [null, 'unknown', 'disconnected']) {
         kind = motion;

@@ -330,7 +330,7 @@ a, a:visited, a:link {
 }
 
 .activity-cloud[hidden], .activity-cloud-icon[hidden],
-.activity-cloud-rms[hidden], .activity-cloud-values[hidden],
+.activity-cloud-pills[hidden],
 .activity-cloud-figure[hidden], .activity-cloud-rms-chart[hidden] {
   display: none;
 }
@@ -353,15 +353,14 @@ a, a:visited, a:link {
   pointer-events: auto;
 }
 
-.activity-cloud-pills, .activity-cloud-values {
+.activity-cloud-pills {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
 }
 
 .activity-cloud-short .activity-cloud-pills,
-.activity-cloud-row .activity-cloud-pills,
-.activity-cloud-row .activity-cloud-values {
+.activity-cloud-row .activity-cloud-pills {
   flex-direction: row;
   align-items: center;
 }
@@ -387,21 +386,8 @@ a, a:visited, a:link {
   filter: drop-shadow(0 0 3px black);
 }
 
-.activity-cloud-figure:not([hidden]) + .activity-cloud-values:not([hidden]),
-.activity-cloud-row .activity-cloud-rms:not([hidden]) + .activity-cloud-pills:not(:empty) {
+.activity-cloud-figure:not([hidden]) + .activity-cloud-pills:not([hidden]) {
   margin-left: 4px;
-}
-
-.activity-cloud-rms {
-  background: #171717;
-  border-radius: 4px;
-  font: 600 16px/22px sans-serif;
-  padding: 0 4px;
-  white-space: nowrap;
-}
-
-.activity-cloud-short .activity-cloud-rms {
-  line-height: 18px;
 }
 
 .focus-activity [role="img"], .focus-signal [role="img"] {
@@ -436,19 +422,19 @@ a, a:visited, a:link {
   pointer-events: none;
 }
 
-.activity-signal-bin, .activity-cloud-rms {
+.activity-signal-bin {
   color: #a7b6c4;
 }
 
-.activity-signal-bin[data-intensity="low"], .activity-cloud-rms[data-intensity="low"] {
+.activity-signal-bin[data-intensity="low"] {
   color: #58caff;
 }
 
-.activity-signal-bin[data-intensity="moderate"], .activity-cloud-rms[data-intensity="moderate"] {
+.activity-signal-bin[data-intensity="moderate"] {
   color: #ffb649;
 }
 
-.activity-signal-bin[data-intensity="high"], .activity-cloud-rms[data-intensity="high"] {
+.activity-signal-bin[data-intensity="high"] {
   color: #ff5858;
 }
 
@@ -463,7 +449,8 @@ a, a:visited, a:link {
   pointer-events: none;
 }
 
-.activity-signal-partial .activity-signal-bar {
+.activity-signal-partial .activity-signal-bar,
+.activity-cloud-rms-bar.activity-signal-partial {
   fill-opacity: 0.35;
   stroke: currentColor;
   stroke-dasharray: 2 1;

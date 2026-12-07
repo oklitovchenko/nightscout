@@ -45,12 +45,13 @@ Full-size history icons are 40×40 pixels with a two-pixel gap.
 Human figures use a tighter viewport so they stay legible in paired
 history cells. History omits phone resting and intensity-only icons.
 
-The chart uses Sugar Glass artwork. The current panel shows the latest
-server-validated five-second accelerometer RMS for up to one minute
-after its measurement, independent of chart zoom. Above the activity
-icon, a mini chart shows the three minutes ending at that measurement.
-Both displays use the historical intensity colors and gaps stay empty.
-IOB and COB sit alongside the panel.
+The chart uses Sugar Glass artwork. Above the current activity icon,
+the mini chart shows up to five bars across the three minutes ending at
+the latest server-validated accelerometer measurement. The server averages
+RMS over each 36-second interval, using the same endpoint as the history.
+The chart uses the historical intensity colors and leaves gaps empty.
+It stays visible for up to one minute after that measurement, independent
+of chart zoom. IOB and COB sit alongside the panel.
 Cycling has its own bike symbol and the connection mark matches the G2
 idle screen. History icons use the chart's time axis. With the detailed
 server response, tooltips list each measured class and its duration.
