@@ -720,7 +720,7 @@ describe('phone activity on the chart', function () {
       bins[0].kindDurations = [['walk', 30000], [band, 30000]];
       draw();
       assert.deepStrictEqual(images(),
-        [['walk.svg', -20, 19], [band + '.svg?v=2', 1, 19]]);
+        [['walk.svg', -20, 19], [band + '.svg?v=3', 1, 19]]);
       const [person, bars] = mark().querySelectorAll('.activity-history-icon');
       assert.equal(person.getAttribute('viewBox'), '4 1 14 22');
       assert.equal(bars.getAttribute('viewBox'), '3 4 15 17');
@@ -820,7 +820,7 @@ describe('phone activity on the chart', function () {
         .textContent, '•');
       assert.match(partial.querySelector('image')
         .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
-      /\/motion_high\.svg\?v=2$/);
+      /\/motion_high\.svg\?v=3$/);
       assert.equal(low.getAttribute('aria-label'),
         'Рух телефона за частину інтервалу · 1/3 · 15 ' +
         client.translate('sec'));
@@ -839,9 +839,9 @@ describe('phone activity on the chart', function () {
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
       assert.equal(cloud.querySelector('.activity-cloud-observation'), null);
       for (const [motion, icon, title] of [
-        ['motion_low', 'motion_low.svg?v=2', 'Phone movement · low'],
-        ['motion_moderate', 'motion_moderate.svg?v=2', 'Phone movement · medium'],
-        ['motion_high', 'motion_high.svg?v=2', 'Phone movement · high'],
+        ['motion_low', 'motion_low.svg?v=3', 'Phone movement · low'],
+        ['motion_moderate', 'motion_moderate.svg?v=3', 'Phone movement · medium'],
+        ['motion_high', 'motion_high.svg?v=3', 'Phone movement · high'],
         ['bicycle', 'bicycle.svg', 'Cycling'],
         ['vehicle', 'transport.svg', 'Phone in a vehicle']
       ]) {
