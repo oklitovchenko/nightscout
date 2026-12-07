@@ -31,7 +31,15 @@ module.exports = function (d3, window, units, layout) {
     <div class="majorPills"></div><div class="minorPills"></div>
     <div id="chartContainer">
       <div class="activity-cloud" hidden>
-        <img class="activity-cloud-icon" alt="" hidden>
+        <div class="activity-cloud-figure" hidden>
+          <svg class="activity-cloud-rms-chart" viewBox="0 0 96 24"
+            preserveAspectRatio="none" role="img" hidden>
+            <title></title>
+            <line class="activity-signal-baseline" x1="0" x2="96"
+              y1="23" y2="23" aria-hidden="true"></line>
+          </svg>
+          <img class="activity-cloud-icon" alt="" hidden>
+        </div>
         <div class="activity-cloud-values">
           <span class="activity-cloud-rms" hidden></span>
           <div class="activity-cloud-pills"></div>
@@ -49,7 +57,7 @@ module.exports = function (d3, window, units, layout) {
   client.chart = require('../../lib/client/chart')(client, d3, window.$);
   if (layout) {
     // An <svg> drawn before the page has laid out reports the browser default size, 300x150.
-    const svg = window.document.querySelector('#chartContainer svg');
+    const svg = window.document.querySelector('#chartContainer > svg');
     Object.defineProperty(svg, 'width', {value: {baseVal: {value: 300}}});
     Object.defineProperty(svg, 'height', {value: {baseVal: {value: 150}}});
   } else {

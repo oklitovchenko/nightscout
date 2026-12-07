@@ -26,6 +26,8 @@ a compact RMS row above the activity icons. Glucose, RMS and icons use
 the same focus time scale. RMS bins cover the visible history through the
 same cutoff as the icons and use finer intervals. Bar height shows mean
 RMS, with peaks marked above.
+The RMS row is one and a half times its former height where the chart has
+room. Compact charts retain room for the glucose plot and overview.
 Mean RMS also sets a fixed color across zoom levels: gray below 0.2 m/s²,
 blue from 0.2, amber from 2, and red from 6. Partial intervals use a faint
 fill and a dashed outline. Empty intervals leave gaps, and a measured
@@ -45,9 +47,10 @@ history cells. History omits phone resting and intensity-only icons.
 
 The chart uses Sugar Glass artwork. The current panel shows the latest
 server-validated five-second accelerometer RMS for up to one minute
-after its measurement, independent of chart zoom. It uses the same
-intensity colors as the history, alongside a concrete activity icon
-when one is available. IOB and COB remain alongside this panel.
+after its measurement, independent of chart zoom. Above the activity
+icon, a mini chart shows the three minutes ending at that measurement.
+Both displays use the historical intensity colors and gaps stay empty.
+IOB and COB sit alongside the panel.
 Cycling has its own bike symbol and the connection mark matches the G2
 idle screen. History icons use the chart's time axis. With the detailed
 server response, tooltips list each measured class and its duration.

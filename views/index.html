@@ -165,7 +165,15 @@
   <div class="row-fluid section1">
     <div id="chartContainer" role="region" aria-label="Chart">
       <div class="activity-cloud" hidden>
-        <img class="activity-cloud-icon" alt="" hidden>
+        <div class="activity-cloud-figure" hidden>
+          <svg class="activity-cloud-rms-chart" viewBox="0 0 96 24"
+            preserveAspectRatio="none" role="img" hidden>
+            <title></title>
+            <line class="activity-signal-baseline" x1="0" x2="96"
+              y1="23" y2="23" aria-hidden="true"></line>
+          </svg>
+          <img class="activity-cloud-icon" alt="" hidden>
+        </div>
         <div class="activity-cloud-values">
           <span class="activity-cloud-rms" hidden></span>
           <div class="activity-cloud-pills"></div>

@@ -18,6 +18,7 @@
     "No activity connection": "Немає зв’язку з джерелом руху",
     "No accelerometer measurements": "Немає вимірів акселерометра",
     "Waiting for accelerometer measurements": "Очікуємо виміри акселерометра",
+    "RMS over the last 3 minutes": "RMS за останні 3 хвилини",
     "Mean RMS": "Середнє RMS",
     "Peak RMS": "Пік RMS",
     "Signal coverage": "Покриття вимірами",
