@@ -266,13 +266,13 @@ describe('phone activity feed', function () {
       assert.equal(feed.current(), 'disconnected');
     });
 
-  it('withdraws the server class for the same measurement without extending it',
+  it('uses server time for revisions without extending the same receipt',
     () => {
       const sample = { measuredAt: now - 4000, receivedAt: now - 1000 };
-      const poll = (status, current) => {
+      const poll = (status, current, serverTime = now) => {
         feed.sync(credentials);
-        sent.at(-1).resolve({ schemaVersion: 2, serverTime: now, status,
-          current: { ...sample, ...current } });
+        sent.at(-1).resolve({ schemaVersion: 2, serverTime, status,
+          current: current && { ...sample, ...current } });
       };
       poll('available', { kind: 'walk',
         inference: { method: 'continuity', evidenceAt: now - 25000 } });
@@ -281,8 +281,96 @@ describe('phone activity feed', function () {
       poll('unknown', { kind: null, lastKnown: { kind: 'walk',
         measuredAt: now - 45000 } });
       assert.strictEqual(feed.current(), null);
+      const withdrawnAt = now;
+      for (const serverTime of [withdrawnAt - 1, withdrawnAt]) {
+        now += 20000;
+        poll('available', { kind: 'walk' }, serverTime);
+        assert.strictEqual(feed.current(), null);
+      }
+      now += 20000;
+      poll('available', { kind: 'run' });
+      assert.equal(feed.current(), 'run');
+      now += 20000;
+      poll('stale', null, withdrawnAt);
+      assert.equal(feed.current(), 'run');
+      now = sample.receivedAt + 3 * MINUTE - 1;
+      assert.equal(feed.current(), 'run');
       now = sample.receivedAt + 3 * MINUTE;
       assert.equal(feed.current(), 'disconnected');
+    });
+
+  it('withdraws on a newer conflict using the earlier trustworthy receipt',
+    () => {
+      const older = { measuredAt: now - 24000, receivedAt: now - 19000 };
+      const known = { measuredAt: now - 4000, receivedAt: now - 1000 };
+      const poll = (status, current, serverTime = now) => {
+        feed.sync(credentials);
+        sent.at(-1).resolve({ schemaVersion: 2, serverTime, status, current });
+        now += 20000;
+      };
+      poll('available', { ...known, kind: 'walk' });
+      const seenAt = now;
+      poll('unknown', { ...older, kind: null, reason: 'unresolved_motion' });
+      const conflict = { ...older, kind: null, reason: 'conflict' };
+      poll('unknown', conflict, seenAt - 1);
+      assert.equal(feed.current(), 'walk');
+      const withdrawnAt = now;
+      poll('unknown', conflict);
+      assert.strictEqual(feed.current(), null);
+      poll('available', { ...known, kind: 'walk' }, withdrawnAt);
+      assert.strictEqual(feed.current(), null);
+      poll('available', { ...known, kind: 'walk' });
+      assert.strictEqual(feed.current(), null);
+      poll('available', { ...older, kind: 'walk' });
+      poll('unknown', { ...conflict, receivedAt: older.receivedAt + 10000 });
+      assert.strictEqual(feed.current(), null);
+      now = older.receivedAt + 3 * MINUTE - 1;
+      assert.strictEqual(feed.current(), null);
+      now++;
+      assert.equal(feed.current(), 'disconnected');
+      poll('available', {
+        kind: 'run', measuredAt: now - 4000, receivedAt: now - 1000
+      });
+      assert.equal(feed.current(), 'run');
+    });
+
+  it('withdraws an invalid slot when the report receipt is shared', () => {
+    const measuredAt = now - 6000;
+    const receivedAt = now - 1000;
+    feed.sync(credentials);
+    sent[0].resolve({ schemaVersion: 2, serverTime: now, status: 'available',
+      current: { measuredAt, receivedAt, kind: 'walk' } });
+    assert.equal(feed.current(), 'walk');
+    now += 20000;
+    feed.sync(credentials);
+    sent[1].resolve({ schemaVersion: 2, serverTime: now, status: 'unknown',
+      current: { measuredAt: measuredAt - 5000, receivedAt,
+        kind: null, reason: 'conflict' } });
+    assert.strictEqual(feed.current(), null);
+    now = receivedAt + 3 * MINUTE;
+    assert.equal(feed.current(), 'disconnected');
+  });
+
+  it('rejects reordered observations around unavailable and disabled states',
+    () => {
+      const sample = { measuredAt: now - 4000, receivedAt: now - 1000 };
+      const poll = (status, current, serverTime = now) => {
+        feed.sync(credentials);
+        sent.at(-1).resolve({ schemaVersion: 2, serverTime, status, current });
+        now += 20000;
+      };
+      poll('available', { ...sample, kind: 'walk' });
+      const unavailableAt = now;
+      poll('unavailable', null);
+      poll('available', { ...sample, kind: 'run' }, unavailableAt - 1);
+      assert.equal(feed.current(), 'walk');
+      const disabledAt = now;
+      poll('disabled', null);
+      poll('available', { ...sample, kind: 'walk' }, disabledAt - 1);
+      assert.strictEqual(feed.current(), null);
+      poll('available', { measuredAt: now - 4000, receivedAt: now - 1000,
+        kind: 'stationary' });
+      assert.equal(feed.current(), 'stationary');
     });
 
   it('keeps sparse class durations and falls back to valid v4 bands',

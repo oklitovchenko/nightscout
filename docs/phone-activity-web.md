@@ -14,6 +14,11 @@ After three minutes without a new eligible observation, the live motion
 icon becomes a connection indicator. Disabled and unauthorized states
 hide it. An unclassified current observation leaves the icon area blank
 and retains the receipt deadline.
+Revisions of the same current observation use increasing server times.
+A conflict can withdraw activity while reporting an earlier trustworthy
+receipt, which can only shorten the connection window.
+The withdrawn observation stays hidden until a different observation
+arrives, even if an older positive result is sent with a new server time.
 The activity display does not supply glucose readings or therapy inputs.
 
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
