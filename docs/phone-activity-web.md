@@ -27,19 +27,23 @@ and finer intervals. Bar height shows mean RMS, with peaks marked above.
 Mean RMS also sets a fixed color across zoom levels: gray below 0.2 m/s²,
 blue from 0.2, amber from 2, and red from 6. Partial intervals use a faint
 fill and a dashed outline. Empty intervals leave gaps, and a measured
-zero is a one-pixel bar at the baseline. Select an interval for
-the mean, peak, and measured coverage. The review chart remains glucose
-only. A server without the signal endpoint still shows activity icons.
+zero is a one-pixel bar at the baseline. After a valid signal response,
+the row stays visible when the selected window is empty or refreshing
+and becomes shorter when the chart has less vertical space. Select an
+interval for the mean, peak, and measured coverage. The review chart
+remains glucose only. A server without the signal endpoint still shows
+activity icons.
 
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
 Full-size history icons are 40×40 pixels with a two-pixel gap.
-Movement bars and human figures use a tighter viewport in the history row
-so they stay legible in paired cells.
+Human figures use a tighter viewport so they stay legible in paired
+history cells. The phone resting icon is half opaque and appears after
+other activities in a mixed cell.
 
-The chart uses Sugar Glass artwork. Each phone motion icon shows three
-bars, with one, two, or three filled for low, medium, or high motion.
-Unfilled bars use a 1 CSS pixel outline at 30% opacity in current and
-history icons.
+The chart uses Sugar Glass artwork. The current motion icon shows three bars,
+with one, two, or three filled for low, medium, or high motion. Unfilled bars
+use a 1 CSS pixel outline at 30% opacity. The RMS row shows motion intensity
+in the history, where activity icons now show concrete activities only.
 Cycling has its own bike symbol and the connection mark matches the G2
 idle screen. History icons use the chart's time axis. With the detailed
 server response, tooltips list each measured class and its duration.

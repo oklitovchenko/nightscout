@@ -368,13 +368,8 @@ a, a:visited, a:link {
   margin-left: 4px;
 }
 
-.activity-history-level {
-  font: bold 13px sans-serif;
-  fill: #fff;
-  stroke: #151515;
-  stroke-width: 3px;
-  paint-order: stroke;
-  pointer-events: none;
+.activity-history-resting {
+  opacity: 0.5;
 }
 
 .focus-activity [role="img"], .focus-signal [role="img"] {
@@ -402,6 +397,11 @@ a, a:visited, a:link {
 .activity-signal-label {
   fill: #bcdcf4;
   font: 11px sans-serif;
+}
+
+.activity-signal-baseline {
+  stroke: #464646;
+  pointer-events: none;
 }
 
 .activity-signal-bin {

@@ -157,6 +157,25 @@ describe('phone activity feed', function () {
     assert.equal(feed.signal()[0].measuredMs, 0);
   });
 
+  it('keeps RMS available after an empty first reply and a temporary 404',
+    async () => {
+      feed.setSignalWindow([now - MINUTE, now]);
+      feed.sync(credentials);
+      sent[0].resolve(unavailable);
+      await afterLayout();
+      respondSignal(sent.at(-1), [null]);
+      assert.equal(feed.hasSignal(), true);
+      feed.setSignalWindow([now - 2 * MINUTE, now]);
+      assert.equal(feed.hasSignal(), true);
+      assert.equal(feed.signal(), null);
+      await afterLayout();
+      sent.at(-1).reject({ status: 404 });
+      assert.equal(feed.hasSignal(), true);
+      assert.equal(feed.signal(), null);
+      feed.sync(null);
+      assert.equal(feed.hasSignal(), false);
+    });
+
   it('backs off absent RMS support independently of the icon row', async () => {
     feed.setHistoryWindow([now - HOUR, now]);
     feed.setSignalWindow([now - MINUTE, now]);
@@ -456,7 +475,7 @@ describe('phone activity feed', function () {
       assert.equal(feed.current(), 'stationary');
     });
 
-  it('keeps sparse class durations and falls back to valid v4 bands',
+  it('keeps concrete history when an intensity band has the most time',
     async () => {
       const edges = Array.from({ length: 5 }, (_, i) => now - (4 - i) * MINUTE);
       feed.setHistoryWindow(edges);
@@ -464,7 +483,9 @@ describe('phone activity feed', function () {
       sent[0].resolve(unavailable);
       await afterLayout();
       const bins = [
-        { kind: null, kindMs: { walk: 27000, bicycle: 27000, motion_low: 1 } },
+        { kind: 'motion_high', kindMs: {
+          walk: 14000, bicycle: 12000, motion_high: 34000
+        } },
         { kind: 'transport', kindMs: { vehicle: 28000, transport: 16000 } },
         { kind: null, kindMs: { mixed: 60001 },
           movementMs: { low: 0, moderate: 0, high: 15000 } },
@@ -474,36 +495,33 @@ describe('phone activity feed', function () {
       }));
       sent[1].resolve({ schemaVersion: 1, bins });
       assert.deepStrictEqual(feed.history().map(bin => ({
-        index: bin.index, kind: bin.kind, classes: bin.kindDurations,
-        bands: bin.movementMs
+        index: bin.index, kind: bin.kind, classes: bin.kindDurations
       })), [
         { index: 0, kind: null,
-          classes: [['bicycle', 27000], ['walk', 27000], ['motion_low', 1]],
-          bands: undefined },
+          classes: [['walk', 14000], ['bicycle', 12000]] },
         { index: 1, kind: 'transport',
-          classes: [['vehicle', 28000], ['transport', 16000]], bands: undefined },
-        { index: 2, kind: null, classes: undefined, bands: [0, 0, 15000] }
+          classes: [['vehicle', 28000], ['transport', 16000]] }
       ]);
     });
 
-  it('retains measured bands without displaying unknown and mixed classes',
+  it('keeps band-only, unknown and mixed cells out of the icon row',
     async () => {
       const start = now - HOUR;
-      const edges = Array.from({ length: 6 },
-        (_, i) => start + i * HOUR / 5);
+      const kinds = ['unknown', 'mixed', null,
+        'motion_low', 'motion_moderate', 'motion_high'];
+      const edges = Array.from({ length: kinds.length + 1 },
+        (_, i) => start + i * HOUR / kinds.length);
       feed.setHistoryWindow(edges);
       feed.sync(credentials);
       sent[0].resolve(unavailable);
       await afterLayout();
       const movementMs = { low: 0, moderate: 0, high: 15000 };
-      const bins = ['unknown', 'mixed', 'unknown', 'mixed', null]
+      const bins = kinds
         .map((kind, index) => ({ start: edges[index], end: edges[index + 1],
           kind, ...(index >= 2 ? { movementMs } : {}) }));
       sent[1].resolve({ schemaVersion: 1, bins });
-      assert.deepStrictEqual(feed.history(), [2, 3, 4].map(index => ({
-        index, start: edges[index], end: edges[index + 1],
-        kind: null, movementMs: [0, 0, 15000]
-      })));
+      assert.deepStrictEqual(feed.history(), []);
+      assert.equal(feed.hasHistory(), false);
     });
 
   it('rejects older evidence and keeps the deadline on a repeated sample',
@@ -695,33 +713,54 @@ describe('phone activity on the chart', function () {
     assert.notEqual(details.attr('hidden'), null);
   });
 
-  it('reserves RMS only in the main chart even with no classified history',
+  it('keeps RMS when icons arrive, the chart shrinks or the window changes',
     () => {
       const env = createSecureDOM('<!doctype html><html><body></body></html>');
       const state = installDomGlobals(env);
       try {
-        const client = makeChart(d3, env.window, 'mg/dl', { width: 800 });
+        const client = makeChart(d3, env.window, 'mg/dl', {
+          width: 800, height: 190
+        });
         const { chart } = client;
         const before = chart.context.attr('transform');
         let edges;
+        let hasHistory = false;
+        let bins = [];
         client.phoneActivity = {
-          current: () => null, hasHistory: () => false, history: () => null,
-          hasSignal: () => true, signal: () => null, setHistoryWindow: () => {},
+          current: () => null, hasHistory: () => hasHistory, history: () => null,
+          hasSignal: () => true, signal: () => bins, setHistoryWindow: () => {},
           setSignalWindow: next => { edges = next; }
         };
         chart.refreshActivity();
-        assert.ok(chart.signalHeight > 0);
+        const originalHeight = chart.signalHeight;
+        assert.ok(originalHeight > 0);
         assert.ok(edges.length > 2 && edges.length <= 193);
         assert.equal(chart.activityHeight, 0);
         assert.notEqual(chart.context.attr('transform'), before);
-        assert.ok(env.document.querySelector('.focus-signal text'));
+        const label = () => env.document.querySelector('.focus-signal text');
+        assert.match(label().textContent, /No accelerometer measurements/);
         assert.equal(env.document.querySelector('.chart-context .focus-signal'),
           null);
+        hasHistory = true;
+        chart.refreshActivity();
+        assert.equal(chart.activityHeight, 40);
+        assert.ok(chart.signalHeight > 0);
+        const width = chart.xScale.range()[1];
+        client.layout.width = 390;
         client.layout.height = 145;
+        bins = null;
         chart.update(false);
-        assert.equal(chart.signalHeight, 0);
-        assert.equal(edges, undefined);
-        assert.equal(env.document.querySelector('.focus-signal text'), null);
+        assert.ok(chart.xScale.range()[1] < width);
+        assert.ok(chart.signalHeight > 0);
+        assert.ok(edges.length > 2);
+        assert.match(label().textContent, /Waiting for accelerometer/);
+        assert.equal(env.document.querySelector('.focus-signal .activity-signal-bar'),
+          null);
+        client.layout.height = 92;
+        chart.update(false);
+        assert.ok(chart.signalHeight > 0);
+        assert.ok(env.document.querySelector('.focus-signal .activity-signal-baseline'));
+        assert.equal(label().textContent, 'RMS');
       } finally {
         restoreDomGlobals(state);
       }
@@ -917,12 +956,12 @@ describe('phone activity on the chart', function () {
     }
   });
 
-  it('shows two measured classes when they fit and keeps every duration', () => {
+  it('fits known activities first and dims the resting phone icon', () => {
     const env = createSecureDOM('<svg><g></g></svg>');
     const layer = d3.select(env.document.querySelector('g'));
     const scale = d3.scaleLinear().domain([0, 5 * MINUTE]).range([0, 210]);
     const bins = [{ index: 1, start: MINUTE, end: 2 * MINUTE, kind: null,
-      kindDurations: [['bicycle', 27000], ['walk', 27000], ['motion_low', 1]] }];
+      kindDurations: [['bicycle', 27000], ['walk', 27000], ['run', 1]] }];
     const draw = () => renderHistory(layer, bins, scale, 5 * MINUTE, 30,
       label => label);
     const mark = () => layer.select('[role="img"]').node();
@@ -933,8 +972,7 @@ describe('phone activity on the chart', function () {
           Number(node.parentNode.getAttribute('x')),
           Number(node.parentNode.getAttribute('width'))]] : [];
       });
-    const label = 'Cycling · 27 sec, Walking · 27 sec, ' +
-      'Phone movement · low · 1/3 · 0.001 sec';
+    const label = 'Cycling · 27 sec, Walking · 27 sec, Running · 0.001 sec';
     draw();
     assert.deepStrictEqual(images(),
       [['bicycle.svg', -20, 19], ['walk.svg', 1, 19]]);
@@ -960,18 +998,19 @@ describe('phone activity on the chart', function () {
       [['walk.svg', -20, 19], ['bicycle.svg', 1, 19]]);
     assert.match(mark().getAttribute('aria-label'), /Irregular walking · 18 sec/);
 
-    for (const band of ['motion_low', 'motion_moderate', 'motion_high']) {
-      bins[0].kindDurations = [['walk', 30000], [band, 30000]];
-      draw();
-      assert.deepStrictEqual(images(),
-        [['walk.svg', -20, 19], [band + '.svg?v=4#motion-bars', 1, 19]]);
-      const [person, bars] = mark().querySelectorAll('.activity-history-icon');
-      assert.equal(person.getAttribute('viewBox'), '4 1 14 22');
-      assert.equal(bars.getAttribute('viewBox'), '3 4 15 17');
-      assert.equal(bars.getAttribute('height'), '40');
-      assert.equal(bars.querySelector('image')
-        .hasAttributeNS('http://www.w3.org/1999/xlink', 'href'), false);
-    }
+    bins[0].kindDurations = [['phone_resting', 29000], ['walk', 10000]];
+    draw();
+    assert.deepStrictEqual(images(),
+      [['walk.svg', -20, 19], ['phone_resting.svg', 1, 19]]);
+    const [person, phone] = mark().querySelectorAll('.activity-history-icon');
+    assert.equal(person.getAttribute('viewBox'), '4 1 14 22');
+    assert.equal(person.classList.contains('activity-history-resting'), false);
+    assert.equal(phone.classList.contains('activity-history-resting'), true);
+    scale.range([0, 180]);
+    draw();
+    assert.deepStrictEqual(images(), [['walk.svg', -17, 34]]);
+    assert.match(mark().getAttribute('aria-label'), /Phone resting · 29 sec/);
+    scale.range([0, 210]);
     bins[0].kind = 'bicycle';
     draw();
     assert.deepStrictEqual(images(), [['bicycle.svg', -20, 40]]);
@@ -1037,13 +1076,13 @@ describe('phone activity on the chart', function () {
       client.settings.language = 'uk';
       const uk = require('../../translations/uk_UA.json');
       client.translate = label => uk[label] || label;
-      bins = [{ ...bins[0], kind: null, movementMs: [0, 0, 15001] },
-        { ...bins[1], kind: null, movementMs: [15000, 0, 0] }];
+      bins = [{ ...bins[0], kind: 'walk', kindDurations: [['walk', 15001]] },
+        { ...bins[1], kind: 'phone_resting',
+          kindDurations: [['phone_resting', 15000]] }];
       chart.refreshActivity();
       const [partial, low] = env.document.querySelectorAll(focus);
       const partialLabel = partial.getAttribute('aria-label');
-      assert.equal(partialLabel,
-        'Рух телефона за частину інтервалу · 3/3 · 15,001 с');
+      assert.equal(partialLabel, client.translate('Walking') + ' · 15,001 с');
       const details = env.document.querySelector('.activity-history-details');
       const key = name => new env.window.KeyboardEvent('keydown', {
         key: name, bubbles: true
@@ -1064,16 +1103,10 @@ describe('phone activity on the chart', function () {
       assert.equal(details.textContent, partialLabel);
       partial.blur();
       assert.equal(details.hidden, true);
-      assert.equal(partial.querySelector('.activity-history-level')
-        .textContent, '•');
-      assert.match(partial.querySelector('use')
-        .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
-      /\/motion_high\.svg\?v=4#motion-bars$/);
       assert.equal(low.getAttribute('aria-label'),
-        'Рух телефона за частину інтервалу · 1/3 · 15 ' +
-        client.translate('sec'));
-      assert.equal(low.querySelector('.activity-history-level')
-        .textContent, '•');
+        client.translate('Phone resting') + ' · 15 ' + client.translate('sec'));
+      assert.ok(low.querySelector('.activity-history-resting'));
+      assert.equal(env.document.querySelector('.focus-activity use'), null);
       client.translate = originalTranslate;
       client.settings.language = 'en';
       client.phoneActivity.setHistoryWindow = originalWindow;
