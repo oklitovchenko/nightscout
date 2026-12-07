@@ -17,7 +17,7 @@ page and base classifier. Gait and motion bands use up to a minute of
 consecutive slots.
 
 An observed but unresolved current slot can continue a compatible,
-confirmed non-travel class. Support halves every 30 seconds from the
+confirmed non-travel class. Support decays to 0.35 at 90 seconds from the
 last direct measurement and the class is withdrawn below 0.35. Current
 may continue through a short reported gap or one Android STILL conflict
 when accelerometer data remains compatible with the previous class.

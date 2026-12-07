@@ -256,8 +256,8 @@ describe('Phone activity from devicestatus', () => {
       assert.equal(current.receivedAt, weak.srvCreated);
       assert.equal(current.inference.method, 'continuity');
       assert.equal(current.inference.evidenceAt, START + 19960);
-      assert.ok(current.inference.weight > 0.58 &&
-        current.inference.weight < 0.60);
+      assert.ok(current.inference.weight > 0.76 &&
+        current.inference.weight < 0.77);
       assert.deepEqual(await api.current('breakdown'),
         await api.current('movement'));
       const history = await api.history(START, START + 40000, 'movement');
@@ -270,7 +270,13 @@ describe('Phone activity from devicestatus', () => {
       assert.equal(lower.inference.evidenceAt, current.inference.evidenceAt);
       assert.equal(lower.receivedAt, current.receivedAt);
       assert.ok(lower.inference.weight < current.inference.weight);
-      state.now = START + 67000;
+      state.now = current.inference.evidenceAt + 60_000;
+      const continued = (await api.current('movement')).current;
+      assert.equal(continued.kind, 'walk');
+      assert.equal(continued.receivedAt, current.receivedAt);
+      assert.ok(continued.inference.weight < lower.inference.weight);
+
+      state.now = current.inference.evidenceAt + 90_001;
       const aged = await api.current('movement');
       assert.equal(aged.status, 'unknown');
       assert.equal(aged.current.inference, undefined);
@@ -298,9 +304,10 @@ describe('Phone activity from devicestatus', () => {
       assert.equal(history.slots.at(-1).reason, 'conflict');
       assert.equal(history.slots.at(-1).inference, undefined);
 
-      const crossing = Math.floor(Math.log2(1 / 0.35) * 30000);
-      state.now = first.inference.evidenceAt + crossing;
-      assert.equal((await api.current('breakdown')).current.kind, 'walk');
+      state.now = first.inference.evidenceAt + 90_000;
+      const atThreshold = (await api.current('breakdown')).current;
+      assert.equal(atThreshold.kind, 'walk');
+      assert.equal(atThreshold.inference.weight, 0.35);
       state.now++;
       const expired = await api.current('breakdown');
       assert.equal(expired.status, 'unknown');
@@ -332,13 +339,18 @@ describe('Phone activity from devicestatus', () => {
   it('carries across a missing packet until the original support expires',
     async () => {
       const walk = activity(START, { rms: 1, nativeKind: 'walk' });
-      const weak = activity(START + 40000, { rms: 0.15 });
-      const { api, state } = fixture([walk, weak], START + 63000);
+      const weak = activity(START + 80000, { rms: 0.15 });
+      const { api, state } = fixture([walk, weak], START + 103000);
       const current = (await api.current('breakdown')).current;
       assert.equal(current.kind, 'walk');
       assert.equal(current.inference.evidenceAt, START + 19960);
       assert.equal(current.receivedAt, weak.srvCreated);
-      state.now = START + 66300;
+      const history = await api.history(START, START + 100000, 'breakdown');
+      assert.deepEqual(history.gaps, [
+        { from: START + 20000, to: START + 80000 }
+      ]);
+      assert.equal(history.slots.at(-1).kind, null);
+      state.now = current.inference.evidenceAt + 90_001;
       assert.equal((await api.current('breakdown')).current.kind, null);
     });
 
@@ -357,7 +369,7 @@ describe('Phone activity from devicestatus', () => {
       const history = await api.history(boundary, boundary + 20000, 'breakdown');
       assert.ok(history.slots.every(({ kind, reason, inference }) =>
         kind === null && reason === 'missing' && inference === undefined));
-      state.now = boundary + 47000;
+      state.now = current.inference.evidenceAt + 90_001;
       const expiredClass = await api.current('breakdown');
       assert.equal(expiredClass.current.kind, null);
       assert.equal(expiredClass.current.receivedAt, walk.srvCreated);
