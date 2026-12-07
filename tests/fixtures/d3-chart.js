@@ -39,10 +39,12 @@ module.exports = function (d3, window, units, layout) {
         <div class="activity-cloud-pills"></div>
       </div>
       <div class="activity-history-details" aria-hidden="true" hidden></div>
+      <div class="activity-signal-details" aria-hidden="true" hidden></div>
     </div>`;
   // layout.width: the container width the next update() measures (default 900)
   client.layout = layout || {width: 900};
-  window.document.querySelector('#chartContainer').getBoundingClientRect = () => ({width: client.layout.width, height: 600});
+  window.document.querySelector('#chartContainer').getBoundingClientRect =
+    () => ({ width: client.layout.width, height: client.layout.height ?? 600 });
   client.tooltip = d3.select('#tooltip');
   client.renderer = require('../../lib/client/renderer')(client, d3);
   client.chart = require('../../lib/client/chart')(client, d3, window.$);

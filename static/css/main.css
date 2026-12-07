@@ -377,16 +377,16 @@ a, a:visited, a:link {
   pointer-events: none;
 }
 
-.focus-activity [role="img"] {
+.focus-activity [role="img"], .focus-signal [role="img"] {
   cursor: help;
 }
 
-.focus-activity [role="img"]:focus {
+.focus-activity [role="img"]:focus, .focus-signal [role="img"]:focus {
   outline: 2px solid #dedede;
   outline-offset: 1px;
 }
 
-.activity-history-details {
+.activity-history-details, .activity-signal-details {
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
@@ -397,6 +397,44 @@ a, a:visited, a:link {
   background: #222;
   color: #fff;
   font: 14px/1.35 sans-serif;
+}
+
+.activity-signal-label {
+  fill: #bcdcf4;
+  font: 11px sans-serif;
+}
+
+.activity-signal-bin {
+  color: #a7b6c4;
+}
+
+.activity-signal-bin[data-intensity="low"] {
+  color: #58caff;
+}
+
+.activity-signal-bin[data-intensity="moderate"] {
+  color: #ffb649;
+}
+
+.activity-signal-bin[data-intensity="high"] {
+  color: #ff5858;
+}
+
+.activity-signal-bar {
+  fill: currentColor;
+  pointer-events: none;
+}
+
+.activity-signal-peak {
+  stroke: currentColor;
+  stroke-opacity: 0.65;
+  pointer-events: none;
+}
+
+.activity-signal-partial .activity-signal-bar {
+  fill-opacity: 0.35;
+  stroke: currentColor;
+  stroke-dasharray: 2 1;
 }
 
 .activity-cloud .pill {

@@ -21,6 +21,16 @@ The withdrawn observation stays hidden until a different observation
 arrives, even if an older positive result is sent with a new server time.
 The activity display does not supply glucose readings or therapy inputs.
 
+When the accelerometer signal endpoint is available, the main chart adds
+a compact RMS row above the activity icons. It uses the same time axis
+and finer intervals. Bar height shows mean RMS, with peaks marked above.
+Mean RMS also sets a fixed color across zoom levels: gray below 0.2 m/s²,
+blue from 0.2, amber from 2, and red from 6. Partial intervals use a faint
+fill and a dashed outline. Empty intervals leave gaps, and a measured
+zero is a one-pixel bar at the baseline. Select an interval for
+the mean, peak, and measured coverage. The review chart remains glucose
+only. A server without the signal endpoint still shows activity icons.
+
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
 Full-size history icons are 40×40 pixels with a two-pixel gap.
 Movement bars and human figures use a tighter viewport in the history row

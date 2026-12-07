@@ -8,7 +8,7 @@ const { installDomGlobals, restoreDomGlobals } =
 const makeChart = require('../fixtures/d3-chart');
 const pluginBase = require('../../lib/plugins/pluginbase');
 const { createFeed } = require('../../lib/client/phone-activity');
-const { historyViewport, planCurrent, position, renderHistory } =
+const { historyViewport, planCurrent, position, renderHistory, renderSignal } =
   require('../../lib/client/phone-activity-chart');
 
 const MINUTE = 60000;
@@ -35,6 +35,20 @@ function respondHistory (xhr, kinds) {
   xhr.resolve({ schemaVersion: 1, coverage: { from: edges[0], to: edges.at(-1) },
     bins: kinds.map((kind, index) => ({ kind, start: edges[index],
       end: edges[index + 1] })) });
+}
+
+function respondSignal (xhr, values) {
+  const edges = xhr.data.edges.split(',').map(Number);
+  const bins = values.map((signal, index) => {
+    const start = edges[index], end = edges[index + 1];
+    const { mean = null, peak = mean, measured = mean === null ? 0 : end - start } =
+      signal || {};
+    return { start, end, meanRmsMps2: mean, maxRmsMps2: peak,
+      measuredMs: measured, missingMs: end - start - measured };
+  });
+  xhr.resolve({ schemaVersion: 1, unit: 'm/s²',
+    coverage: values.some(Boolean) ? { from: edges[0], to: edges.at(-1) } : null,
+    bins });
 }
 
 const afterLayout = () => new Promise(resolve => setTimeout(resolve, 175));
@@ -114,6 +128,75 @@ describe('phone activity feed', function () {
     assert.equal(sent.length, 3);
     respondHistory(sent[2], ['bicycle', null]);
     assert.deepStrictEqual(feed.history().map(bin => bin.kind), ['bicycle']);
+  });
+
+  it('loads RMS independently and clears old data on an empty reply', async () => {
+    const edges = [now - 3 * MINUTE, now - 2 * MINUTE, now - MINUTE, now];
+    feed.setHistoryWindow([edges[0], now]);
+    feed.setSignalWindow(edges);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    await afterLayout();
+    const rms = sent.find(xhr => xhr.url.endsWith('/signal'));
+    const summary = sent.find(xhr => xhr.url.endsWith('/summary'));
+    assert.equal(rms.headers, credentials);
+    assert.deepStrictEqual(rms.data, { edges: edges.join(',') });
+    respondHistory(summary, [null]);
+    respondSignal(rms, [{ mean: 0 }, null,
+      { mean: 1.25, peak: 3, measured: 10000 }]);
+    assert.equal(feed.hasHistory(), false);
+    assert.equal(feed.hasSignal(), true);
+    assert.deepStrictEqual(feed.signal().map(bin =>
+      [bin.meanRmsMps2, bin.maxRmsMps2, bin.measuredMs, bin.missingMs]),
+    [[0, 0, MINUTE, 0], [null, null, 0, MINUTE], [1.25, 3, 10000, 50000]]);
+    feed.setSignalWindow([edges[0] - HOUR, now]);
+    assert.strictEqual(feed.signal(), null);
+    await afterLayout();
+    respondSignal(sent.at(-1), [null]);
+    assert.equal(feed.hasSignal(), true);
+    assert.equal(feed.signal()[0].measuredMs, 0);
+  });
+
+  it('backs off absent RMS support independently of the icon row', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
+    feed.setSignalWindow([now - MINUTE, now]);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    await afterLayout();
+    const all = () => sent.filter(xhr => xhr.url.endsWith('/signal'));
+    all()[0].reject({ status: 404 });
+    respondHistory(sent.find(xhr => xhr.url.endsWith('/summary')), ['walk']);
+    feed.setSignalWindow([now - 2 * MINUTE, now]);
+    await afterLayout();
+    assert.equal(all().length, 1);
+    assert.equal(feed.hasSignal(), false);
+    assert.equal(feed.history()[0].kind, 'walk');
+    now += 5 * MINUTE;
+    feed.sync(credentials);
+    await afterLayout();
+    assert.equal(all().length, 2);
+  });
+
+  it('drops pending RMS after a zoom or credentials change', async () => {
+    feed.setHistoryWindow([now - HOUR, now]);
+    feed.setSignalWindow([now - MINUTE, now]);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    await afterLayout();
+    const old = sent.find(xhr => xhr.url.endsWith('/signal'));
+    const icons = sent.find(xhr => xhr.url.endsWith('/summary'));
+    feed.setSignalWindow([now - 2 * MINUTE, now]);
+    assert.equal(old.aborted, true);
+    respondSignal(old, [{ mean: 2 }]);
+    await afterLayout();
+    const current = sent.at(-1);
+    feed.sync(null);
+    assert.equal(current.aborted, true);
+    assert.equal(icons.aborted, true);
+    respondSignal(current, [{ mean: 3 }]);
+    respondHistory(icons, ['run']);
+    assert.strictEqual(feed.signal(), null);
+    assert.strictEqual(feed.history(), null);
   });
 
   it('keeps the original live intervals visible during a small time shift',
@@ -573,6 +656,77 @@ describe('phone activity feed', function () {
 });
 
 describe('phone activity on the chart', function () {
+  it('draws colored RMS bars, marks partial intervals and leaves gaps', () => {
+    const env = createSecureDOM('<div><svg><g></g></svg>' +
+      '<div class="details" hidden></div></div>');
+    const layer = d3.select(env.document.querySelector('g'));
+    const details = d3.select(env.document.querySelector('.details'));
+    const scale = d3.scaleLinear().domain([0, 6 * MINUTE]).range([0, 180]);
+    const bins = [0, 0.2, 2, 6, null, 1.25].map((mean, index) => {
+      const measuredMs = mean === null ? 0 : index === 2 ? 30000 : MINUTE;
+      return { start: index * MINUTE, end: (index + 1) * MINUTE,
+        meanRmsMps2: mean, maxRmsMps2: mean === null ? null : mean + 1,
+        measuredMs, missingMs: MINUTE - measuredMs };
+    });
+    const uk = require('../../translations/uk_UA.json');
+    const draw = data => renderSignal(layer, data, scale, 6 * MINUTE, 20, 50,
+      label => uk[label] || label, 'uk', details);
+    draw(bins);
+    const marks = layer.selectAll('.activity-signal-bin').nodes();
+    assert.deepStrictEqual(marks.map(node => node.getAttribute('data-intensity')),
+      ['quiet', 'low', 'moderate', 'high', 'low']);
+    const bars = layer.selectAll('.activity-signal-bar').nodes();
+    assert.deepStrictEqual(bars.map(node => +node.getAttribute('x')),
+      [1, 31, 61, 91, 151]);
+    assert.equal(+bars[0].getAttribute('height'), 1);
+    assert.ok(+bars[2].getAttribute('height') > +bars[1].getAttribute('height'));
+    assert.ok(+bars[3].getAttribute('height') > +bars[2].getAttribute('height'));
+    assert.equal(layer.selectAll('.activity-signal-partial').size(), 1);
+    assert.match(marks[4].getAttribute('aria-label'), /1,25 м\/с²/);
+    assert.match(marks[2].getAttribute('aria-label'), /50%/);
+    marks[2].focus();
+    assert.equal(details.attr('hidden'), null);
+    draw(bins.slice(0, 3));
+    assert.equal(marks[2].getAttribute('data-intensity'), 'moderate');
+    draw([]);
+    assert.equal(layer.select('.activity-signal-bar').empty(), true);
+    assert.equal(layer.select('.activity-signal-bin').empty(), true);
+    assert.match(layer.select('.activity-signal-label').text(), /Немає вимірів/);
+    assert.notEqual(details.attr('hidden'), null);
+  });
+
+  it('reserves RMS only in the main chart even with no classified history',
+    () => {
+      const env = createSecureDOM('<!doctype html><html><body></body></html>');
+      const state = installDomGlobals(env);
+      try {
+        const client = makeChart(d3, env.window, 'mg/dl', { width: 800 });
+        const { chart } = client;
+        const before = chart.context.attr('transform');
+        let edges;
+        client.phoneActivity = {
+          current: () => null, hasHistory: () => false, history: () => null,
+          hasSignal: () => true, signal: () => null, setHistoryWindow: () => {},
+          setSignalWindow: next => { edges = next; }
+        };
+        chart.refreshActivity();
+        assert.ok(chart.signalHeight > 0);
+        assert.ok(edges.length > 2 && edges.length <= 193);
+        assert.equal(chart.activityHeight, 0);
+        assert.notEqual(chart.context.attr('transform'), before);
+        assert.ok(env.document.querySelector('.focus-signal text'));
+        assert.equal(env.document.querySelector('.chart-context .focus-signal'),
+          null);
+        client.layout.height = 145;
+        chart.update(false);
+        assert.equal(chart.signalHeight, 0);
+        assert.equal(edges, undefined);
+        assert.equal(env.document.querySelector('.focus-signal text'), null);
+      } finally {
+        restoreDomGlobals(state);
+      }
+    });
+
   function mountPills (env, client) {
     const $ = env.window.$;
     const cloud = env.document.querySelector('.activity-cloud');
