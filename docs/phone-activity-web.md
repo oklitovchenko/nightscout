@@ -41,13 +41,13 @@ activity icons.
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
 Full-size history icons are 40×40 pixels with a two-pixel gap.
 Human figures use a tighter viewport so they stay legible in paired
-history cells. The phone resting icon is half opaque and appears after
-other activities in a mixed cell.
+history cells. History omits phone resting and intensity-only icons.
 
-The chart uses Sugar Glass artwork. The current motion icon shows three bars,
-with one, two, or three filled for low, medium, or high motion. Unfilled bars
-use a 1 CSS pixel outline at 30% opacity. The RMS row shows motion intensity
-in the history, where activity icons now show concrete activities only.
+The chart uses Sugar Glass artwork. The current panel shows the latest
+server-validated five-second accelerometer RMS for up to one minute
+after its measurement, independent of chart zoom. It uses the same
+intensity colors as the history, alongside a concrete activity icon
+when one is available. IOB and COB remain alongside this panel.
 Cycling has its own bike symbol and the connection mark matches the G2
 idle screen. History icons use the chart's time axis. With the detailed
 server response, tooltips list each measured class and its duration.

@@ -219,6 +219,64 @@ describe('phone activity feed', function () {
     assert.equal(feed.signal()[0].measuredMs, 0);
   });
 
+  it('shows the latest measured current RMS until it expires', () => {
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    sent[0].resolve(observed('walk', now - 40));
+    const raw = sent[1];
+    assert.ok(raw.url.endsWith('/signal'));
+    const { from, to } = raw.data;
+    assert.deepStrictEqual(raw.data, { from: now - MINUTE, to: now });
+    raw.resolve({ from, to, schemaVersion: 1, unit: 'm/s²', slots: [
+      { start: to - 5000, end: to, measuredAt: to - 40, rmsMps2: 0 },
+      { start: to - 10000, end: to - 5000, measuredAt: to - 5030, rmsMps2: 8 },
+      { start: to, end: to + 5000, measuredAt: to + 50, rmsMps2: 9 }
+    ] });
+    assert.equal(feed.currentRms(), 0);
+    now += MINUTE - 40;
+    assert.equal(feed.currentRms(), null);
+
+    feed.sync(credentials);
+    const next = sent.findLast(xhr => xhr.url.endsWith('/signal'));
+    assert.notEqual(next, raw);
+    feed.sync(null);
+    assert.equal(next.aborted, true);
+    next.resolve({ ...next.data, schemaVersion: 1, unit: 'm/s²', slots: [
+      { start: next.data.to - 5000, end: next.data.to,
+        measuredAt: next.data.to - 40, rmsMps2: 9 }
+    ] });
+    assert.equal(feed.currentRms(), null);
+  });
+
+  it('keeps current RMS on server time when the browser clock changes', () => {
+    let elapsed = 0;
+    const serverTime = now;
+    const fake = fakeRequests();
+    feed = createFeed(fake.request, () => {}, () => true,
+      () => now, () => elapsed);
+    now += 90000;
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    fake.sent[0].resolve({ schemaVersion: 2, status: 'available', serverTime,
+      current: { measuredAt: serverTime - 1000, receivedAt: serverTime,
+        kind: 'walk' } });
+    const raw = fake.sent[1];
+    assert.deepStrictEqual(raw.data, { from: serverTime - MINUTE, to: serverTime });
+    const last = { start: serverTime - 5000, end: serverTime,
+      measuredAt: serverTime - 40, rmsMps2: 2 };
+    raw.resolve({ ...raw.data, schemaVersion: 1, unit: 'm/s²', slots: [last] });
+    assert.equal(feed.currentRms(), 2);
+    now = serverTime - 30000;
+    elapsed = 20000;
+    feed.sync(credentials);
+    const retry = fake.sent.findLast(xhr => xhr.url.endsWith('/signal'));
+    assert.equal(retry.data.to, serverTime + elapsed);
+    retry.resolve({ ...retry.data, schemaVersion: 1, unit: 'm/s²',
+      slots: [last] });
+    elapsed = MINUTE - 40;
+    assert.equal(feed.currentRms(), null);
+  });
+
   it('backs off absent RMS support independently of the icon row', async () => {
     feed.setHistoryWindow([now - HOUR, now]);
     feed.setSignalWindow([now - MINUTE, now]);
@@ -520,7 +578,7 @@ describe('phone activity feed', function () {
 
   it('keeps concrete history when an intensity band has the most time',
     async () => {
-      const edges = Array.from({ length: 5 }, (_, i) => now - (4 - i) * MINUTE);
+      const edges = Array.from({ length: 6 }, (_, i) => now - (5 - i) * MINUTE);
       feed.setHistoryWindow(edges);
       feed.sync(credentials);
       sent[0].resolve(unavailable);
@@ -530,6 +588,7 @@ describe('phone activity feed', function () {
           walk: 14000, bicycle: 12000, motion_high: 34000
         } },
         { kind: 'transport', kindMs: { vehicle: 28000, transport: 16000 } },
+        { kind: 'phone_resting', kindMs: { phone_resting: 47000, walk: 13000 } },
         { kind: null, kindMs: { mixed: 60001 },
           movementMs: { low: 0, moderate: 0, high: 15000 } },
         { kind: null, kindMs: {} }
@@ -543,15 +602,16 @@ describe('phone activity feed', function () {
         { index: 0, kind: null,
           classes: [['walk', 14000], ['bicycle', 12000]] },
         { index: 1, kind: 'transport',
-          classes: [['vehicle', 28000], ['transport', 16000]] }
+          classes: [['vehicle', 28000], ['transport', 16000]] },
+        { index: 2, kind: null, classes: [['walk', 13000]] }
       ]);
     });
 
-  it('keeps band-only, unknown and mixed cells out of the icon row',
+  it('keeps resting phones, intensity bands and unknown classes out of history',
     async () => {
       const start = now - HOUR;
       const kinds = ['unknown', 'mixed', null,
-        'motion_low', 'motion_moderate', 'motion_high'];
+        'motion_low', 'motion_moderate', 'motion_high', 'phone_resting'];
       const edges = Array.from({ length: kinds.length + 1 },
         (_, i) => start + i * HOUR / kinds.length);
       feed.setHistoryWindow(edges);
@@ -1072,7 +1132,7 @@ describe('phone activity on the chart', function () {
     }
   });
 
-  it('fits known activities first and dims the resting phone icon', () => {
+  it('shows up to two concrete activities and keeps their durations', () => {
     const env = createSecureDOM('<svg><g></g></svg>');
     const layer = d3.select(env.document.querySelector('g'));
     const scale = d3.scaleLinear().domain([0, 5 * MINUTE]).range([0, 210]);
@@ -1114,19 +1174,6 @@ describe('phone activity on the chart', function () {
       [['walk.svg', -20, 19], ['bicycle.svg', 1, 19]]);
     assert.match(mark().getAttribute('aria-label'), /Irregular walking · 18 sec/);
 
-    bins[0].kindDurations = [['phone_resting', 29000], ['walk', 10000]];
-    draw();
-    assert.deepStrictEqual(images(),
-      [['walk.svg', -20, 19], ['phone_resting.svg', 1, 19]]);
-    const [person, phone] = mark().querySelectorAll('.activity-history-icon');
-    assert.equal(person.getAttribute('viewBox'), '4 1 14 22');
-    assert.equal(person.classList.contains('activity-history-resting'), false);
-    assert.equal(phone.classList.contains('activity-history-resting'), true);
-    scale.range([0, 180]);
-    draw();
-    assert.deepStrictEqual(images(), [['walk.svg', -17, 34]]);
-    assert.match(mark().getAttribute('aria-label'), /Phone resting · 29 sec/);
-    scale.range([0, 210]);
     bins[0].kind = 'bicycle';
     draw();
     assert.deepStrictEqual(images(), [['bicycle.svg', -20, 40]]);
@@ -1145,9 +1192,11 @@ describe('phone activity on the chart', function () {
       client.dataExtent = () => [new Date(overviewEnd - 48 * HOUR),
         new Date(overviewEnd)];
       let kind = 'walk';
+      let rms = 1.25;
       let bins = [];
       client.phoneActivity = {
         current: () => kind, hasHistory: () => true, history: () => bins,
+        currentRms: () => rms,
         setHistoryWindow: edges => {
           bins = (edges || []).slice(0, -1).map((start, index) => ({
             index, start, end: edges[index + 1],
@@ -1193,8 +1242,7 @@ describe('phone activity on the chart', function () {
       const uk = require('../../translations/uk_UA.json');
       client.translate = label => uk[label] || label;
       bins = [{ ...bins[0], kind: 'walk', kindDurations: [['walk', 15001]] },
-        { ...bins[1], kind: 'phone_resting',
-          kindDurations: [['phone_resting', 15000]] }];
+        { ...bins[1], kind: 'bicycle', kindDurations: [['bicycle', 15000]] }];
       chart.refreshActivity();
       const [partial, low] = env.document.querySelectorAll(focus);
       const partialLabel = partial.getAttribute('aria-label');
@@ -1220,8 +1268,7 @@ describe('phone activity on the chart', function () {
       partial.blur();
       assert.equal(details.hidden, true);
       assert.equal(low.getAttribute('aria-label'),
-        client.translate('Phone resting') + ' · 15 ' + client.translate('sec'));
-      assert.ok(low.querySelector('.activity-history-resting'));
+        client.translate('Cycling') + ' · 15 ' + client.translate('sec'));
       assert.equal(env.document.querySelector('.focus-activity use'), null);
       client.translate = originalTranslate;
       client.settings.language = 'en';
@@ -1235,21 +1282,17 @@ describe('phone activity on the chart', function () {
       assert.equal(glyph.title, 'Active movement');
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
       assert.equal(cloud.querySelector('.activity-cloud-observation'), null);
-      const bars = cloud.querySelector('svg.activity-cloud-icon');
-      for (const [motion, title] of [
-        ['motion_low', 'Phone movement · low'],
-        ['motion_moderate', 'Phone movement · medium'],
-        ['motion_high', 'Phone movement · high']
-      ]) {
+      const reading = cloud.querySelector('.activity-cloud-rms');
+      assert.equal(reading.hidden, false);
+      assert.equal(reading.textContent, 'RMS 1.25 m/s²');
+      for (const motion of ['motion_low', 'motion_moderate', 'motion_high']) {
         kind = motion;
+        rms = 6;
         chart.renderActivity();
         assert.equal(glyph.hidden, true);
-        assert.equal(bars.hasAttribute('hidden'), false);
-        assert.equal(bars.getAttribute('aria-label'), title);
-        assert.equal(bars.querySelector('title').textContent, title);
-        assert.equal(bars.querySelector('use')
-          .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
-        '/images/phone-activity/' + motion + '.svg?v=4#motion-bars');
+        assert.equal(cloud.querySelector('svg.activity-cloud-icon'), null);
+        assert.equal(reading.textContent, 'RMS 6 m/s²');
+        assert.equal(reading.dataset.intensity, 'high');
       }
       for (const [motion, icon, title] of [
         ['bicycle', 'bicycle.svg', 'Cycling'],
@@ -1257,12 +1300,15 @@ describe('phone activity on the chart', function () {
       ]) {
         kind = motion;
         chart.renderActivity();
-        assert.equal(bars.hasAttribute('hidden'), true);
+        assert.equal(reading.hidden, false);
         assert.equal(glyph.getAttribute('src'),
           '/images/phone-activity/' + icon);
         assert.equal(glyph.title, title);
       }
       const iobNode = pills.find('.iob')[0];
+      rms = null;
+      chart.renderActivity();
+      assert.equal(reading.hidden, true);
       for (const motion of [null, 'unknown', 'disconnected']) {
         kind = motion;
         chart.renderActivity();
