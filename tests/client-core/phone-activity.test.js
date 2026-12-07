@@ -176,6 +176,49 @@ describe('phone activity feed', function () {
       assert.equal(feed.hasSignal(), false);
     });
 
+  it('keeps RMS through a live refresh and cancels a different zoom', async () => {
+    const live = () => [now - 3 * HOUR, now - HOUR, now];
+    const requests = () => sent.filter(xhr => xhr.url.endsWith('/signal'));
+    feed.setSignalWindow(live(), true);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    await afterLayout();
+    respondSignal(requests()[0], [{ mean: 1 }, { mean: 2 }]);
+    assert.equal(feed.isSignalUpdating(), false);
+    const previous = feed.signal();
+    now += 30000;
+    feed.setSignalWindow(live(), true);
+    await afterLayout();
+    assert.strictEqual(feed.signal(), previous);
+    assert.equal(feed.isSignalUpdating(), true);
+    assert.equal(requests().length, 1);
+
+    now += 30000;
+    feed.setSignalWindow(live(), true);
+    await afterLayout();
+    const pending = requests()[1];
+    now += 5000;
+    feed.setSignalWindow(live(), true);
+    assert.equal(pending.aborted, false);
+    assert.strictEqual(feed.signal(), previous);
+    respondSignal(pending, [{ mean: 3 }, { mean: 4 }]);
+    assert.equal(feed.signal()[0].meanRmsMps2, 3);
+    assert.equal(feed.signal().at(-1).end, now - 5000);
+
+    now += MINUTE;
+    feed.setSignalWindow(live(), true);
+    await afterLayout();
+    const obsolete = requests()[2];
+    feed.setSignalWindow([now - 2 * HOUR, now], true);
+    assert.equal(obsolete.aborted, true);
+    respondSignal(obsolete, [{ mean: 5 }, { mean: 6 }]);
+    assert.equal(feed.signal(), null);
+    await afterLayout();
+    respondSignal(requests()[3], [null]);
+    assert.equal(feed.isSignalUpdating(), false);
+    assert.equal(feed.signal()[0].measuredMs, 0);
+  });
+
   it('backs off absent RMS support independently of the icon row', async () => {
     feed.setHistoryWindow([now - HOUR, now]);
     feed.setSignalWindow([now - MINUTE, now]);
@@ -687,8 +730,9 @@ describe('phone activity on the chart', function () {
         measuredMs, missingMs: MINUTE - measuredMs };
     });
     const uk = require('../../translations/uk_UA.json');
-    const draw = data => renderSignal(layer, data, scale, 6 * MINUTE, 20, 50,
-      label => uk[label] || label, 'uk', details);
+    const draw = (data, awaitingWindow) => renderSignal(layer, data, scale,
+      6 * MINUTE, 20, 50, label => uk[label] || label, 'uk', details,
+      awaitingWindow);
     draw(bins);
     const marks = layer.selectAll('.activity-signal-bin').nodes();
     assert.deepStrictEqual(marks.map(node => node.getAttribute('data-intensity')),
@@ -711,6 +755,8 @@ describe('phone activity on the chart', function () {
     assert.equal(layer.select('.activity-signal-bin').empty(), true);
     assert.match(layer.select('.activity-signal-label').text(), /Немає вимірів/);
     assert.notEqual(details.attr('hidden'), null);
+    draw([], true);
+    assert.match(layer.select('.activity-signal-label').text(), /Очікуємо виміри/);
   });
 
   it('keeps RMS when icons arrive, the chart shrinks or the window changes',
@@ -794,6 +840,76 @@ describe('phone activity on the chart', function () {
         from + 4 * MINUTE]);
     assert.deepStrictEqual(historyViewport(split, from + MINUTE).edges,
       [from, from + MINUTE]);
+    const signal = historyViewport(split, from + MINUTE + 1000, 8);
+    assert.equal(signal.left, 0);
+    assert.equal(signal.edges[0], from);
+    assert.equal(signal.edges.at(-1), from + MINUTE + 1000);
+    assert.ok(signal.edges.every((edge, i, edges) => !i || edge > edges[i - 1]));
+  });
+
+  it('plots UTC intervals on the glucose scale in live and retro views', () => {
+    const env = createSecureDOM('<!doctype html><html><body></body></html>');
+    const state = installDomGlobals(env);
+    try {
+      const client = makeChart(d3, env.window, 'mg/dl', { width: 800 });
+      const { chart } = client;
+      client.settings.showForecast = 'test';
+      client.sbx.pluginBase.forecastPoints.test = [0, 10, 20].map(minutes => ({
+        mills: client.now + minutes * MINUTE, mgdl: 120, type: 'forecast',
+        forecastType: 'test'
+      }));
+      let activityEdges, signalEdges;
+      client.phoneActivity = {
+        current: () => null, hasHistory: () => true, hasSignal: () => true,
+        setHistoryWindow: edges => { activityEdges = edges; },
+        setSignalWindow: edges => { signalEdges = edges; },
+        history: () => activityEdges.slice(0, -1).map((start, i) => ({
+          index: i, start, end: activityEdges[i + 1], kind: 'walk'
+        })),
+        signal: () => signalEdges.slice(0, -1).map((start, i) => ({
+          start, end: signalEdges[i + 1], meanRmsMps2: 1, maxRmsMps2: 2,
+          measuredMs: signalEdges[i + 1] - start, missingMs: 0
+        }))
+      };
+      const check = () => {
+        assert.equal(signalEdges.at(-1), activityEdges.at(-1));
+        assert.equal(signalEdges[0], +chart.xScale.domain()[0]);
+        const start = activityEdges[1];
+        const end = activityEdges[2];
+        const timestamp = Math.floor((start + end) / 2);
+        client.entries = [{ mills: timestamp, mgdl: 120, type: 'sgv' }];
+        client.renderer.addFocusCircles();
+        const dotX = +chart.focus.select('.entry-dot').attr('cx');
+        const icon = env.document.querySelectorAll('.focus-activity [role="img"]')[1];
+        const iconX = +icon.getAttribute('transform').split(/[,(]/)[1];
+        const i = signalEdges.findIndex(edge => edge > timestamp) - 1;
+        const ruler = env.document.querySelectorAll(
+          '.focus-signal .activity-history-hit')[i];
+        const left = +ruler.getAttribute('x');
+        const right = left + +ruler.getAttribute('width');
+        assert.equal(dotX, chart.xScale(timestamp));
+        assert.ok(Math.abs(dotX - iconX) < 0.001);
+        assert.equal(left, chart.xScale(signalEdges[i]));
+        assert.equal(right, chart.xScale(signalEdges[i + 1]));
+        assert.ok(left <= dotX && dotX < right);
+      };
+      chart.update(false);
+      assert.equal(chart.xScale.domain().length, 3);
+      check();
+      client.focusRangeMS = HOUR;
+      client.layout.width = 390;
+      chart.update(false);
+      check();
+      const end = client.now - 4 * HOUR;
+      chart.theBrush.call(chart.brush.move,
+        [end - HOUR, end].map(chart.xScale2));
+      chart.update(false);
+      assert.equal(chart.inRetroMode(), true);
+      assert.ok(Math.abs(activityEdges.at(-1) - end) <= 5000);
+      check();
+    } finally {
+      restoreDomGlobals(state);
+    }
   });
 
   it('keeps two visual pixels between marks as each time window changes', () => {

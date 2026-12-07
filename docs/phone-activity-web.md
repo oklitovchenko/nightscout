@@ -22,14 +22,18 @@ arrives, even if an older positive result is sent with a new server time.
 The activity display does not supply glucose readings or therapy inputs.
 
 When the accelerometer signal endpoint is available, the main chart adds
-a compact RMS row above the activity icons. It uses the same time axis
-and finer intervals. Bar height shows mean RMS, with peaks marked above.
+a compact RMS row above the activity icons. Glucose, RMS and icons use
+the same focus time scale. RMS bins cover the visible history through the
+same cutoff as the icons and use finer intervals. Bar height shows mean
+RMS, with peaks marked above.
 Mean RMS also sets a fixed color across zoom levels: gray below 0.2 m/s²,
 blue from 0.2, amber from 2, and red from 6. Partial intervals use a faint
 fill and a dashed outline. Empty intervals leave gaps, and a measured
 zero is a one-pixel bar at the baseline. After a valid signal response,
 the row stays visible when the selected window is empty or refreshing
-and becomes shorter when the chart has less vertical space. Select an
+and becomes shorter when the chart has less vertical space. During live
+updates, existing RMS bins stay at their original times until the next
+response arrives. A new zoom waits for its own interval summaries. Select an
 interval for the mean, peak, and measured coverage. The review chart
 remains glucose only. A server without the signal endpoint still shows
 activity icons.
