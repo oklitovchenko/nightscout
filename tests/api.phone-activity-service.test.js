@@ -279,6 +279,123 @@ describe('Phone activity from devicestatus', () => {
       });
     });
 
+  it('tolerates one STILL conflict and decays from the direct measurement',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const conflict = activity(START + 20000, {
+        rms: [0.15, 0.15, 0.15, 0.9],
+        nativeKind: [undefined, undefined, undefined, 'still']
+      });
+      const { api, state } = fixture([walk, conflict], START + 43000);
+      const first = (await api.current('breakdown')).current;
+      assert.equal(first.kind, 'walk');
+      assert.equal(first.measuredAt, START + 39960);
+      assert.equal(first.receivedAt, conflict.srvCreated);
+      assert.equal(first.inference.evidenceAt, START + 19960);
+
+      const history = await api.history(START, START + 40000, 'breakdown');
+      assert.equal(history.slots.at(-1).kind, null);
+      assert.equal(history.slots.at(-1).reason, 'conflict');
+      assert.equal(history.slots.at(-1).inference, undefined);
+
+      const crossing = Math.floor(Math.log2(1 / 0.35) * 30000);
+      state.now = first.inference.evidenceAt + crossing;
+      assert.equal((await api.current('breakdown')).current.kind, 'walk');
+      state.now++;
+      const expired = await api.current('breakdown');
+      assert.equal(expired.status, 'unknown');
+      assert.equal(expired.current.kind, null);
+      assert.equal(expired.current.measuredAt, first.measuredAt);
+      assert.equal(expired.current.receivedAt, first.receivedAt);
+      assert.equal(expired.current.inference, undefined);
+    });
+
+  it('keeps the connection for real measurements after repeated conflicts',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const conflicts = Array.from({ length: 12 }, (_, index) =>
+        activity(START + (index + 1) * 20000, {
+          rms: 0.9, nativeKind: 'still'
+        }));
+      const { api, state } = fixture([walk, conflicts[0]], START + 43000);
+      const early = await api.current('breakdown');
+      assert.equal(early.current.kind, null);
+      assert.equal(early.current.inference, undefined);
+      state.rows.push(...conflicts.slice(1));
+      state.now = START + 263000;
+      const recent = await api.current('breakdown');
+      assert.equal(recent.status, 'unknown');
+      assert.equal(recent.current.kind, null);
+      assert.equal(recent.current.receivedAt, conflicts.at(-1).srvCreated);
+    });
+
+  it('carries across a missing packet until the original support expires',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 40000, { rms: 0.15 });
+      const { api, state } = fixture([walk, weak], START + 63000);
+      const current = (await api.current('breakdown')).current;
+      assert.equal(current.kind, 'walk');
+      assert.equal(current.inference.evidenceAt, START + 19960);
+      assert.equal(current.receivedAt, weak.srvCreated);
+      state.now = START + 66300;
+      assert.equal((await api.current('breakdown')).current.kind, null);
+    });
+
+  it('retains the old receipt through an explicit gap across UTC pages',
+    async () => {
+      const page = 3 * 60 * 60 * 1000;
+      const boundary = Math.ceil(START / page) * page;
+      const walk = activity(boundary - 20000, { rms: 1, nativeKind: 'walk' });
+      const gap = activity(boundary, { status: 'unavailable' });
+      const { api, state } = fixture([walk, gap], boundary + 23000);
+      const current = (await api.current('breakdown')).current;
+      assert.equal(current.kind, 'walk');
+      assert.equal(current.measuredAt, boundary - 40);
+      assert.equal(current.receivedAt, walk.srvCreated);
+      assert.equal(current.inference.method, 'continuity');
+      const history = await api.history(boundary, boundary + 20000, 'breakdown');
+      assert.ok(history.slots.every(({ kind, reason, inference }) =>
+        kind === null && reason === 'missing' && inference === undefined));
+      state.now = boundary + 47000;
+      const expiredClass = await api.current('breakdown');
+      assert.equal(expiredClass.current.kind, null);
+      assert.equal(expiredClass.current.receivedAt, walk.srvCreated);
+      state.now = walk.srvCreated + 180000;
+      assert.equal((await api.current('breakdown')).status, 'stale');
+    });
+
+  it('rejects contradictory copies of a slot as activity or a new receipt',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const rows = [walk, activity(START + 20000, { rms: 0.15 }),
+        activity(START + 20000, { rms: 0.9, nativeKind: 'still' })];
+      rows[2]._id += ':conflict';
+      rows[2].srvCreated += 5000;
+      rows[2].srvModified = rows[2].srvCreated;
+      const { api } = fixture(rows, START + 49000);
+      const { current } = await api.current('breakdown');
+      assert.equal(current.kind, null);
+      assert.equal(current.reason, 'conflict');
+      assert.equal(current.measuredAt, START + 19960);
+      assert.equal(current.receivedAt, walk.srvCreated);
+    });
+
+  it('revokes continued activity on GPS replacement without a speed cue',
+    async () => {
+      const walk = activity(START, { rms: 1, nativeKind: 'walk' });
+      const weak = activity(START + 20000, { rms: 0.15 });
+      const fix = location(START + 10000, 'gps', 0, { speedMps: 0 });
+      const { api, state } = fixture([walk, weak, fix], START + 43000);
+      assert.equal((await api.current('breakdown')).current.kind, 'walk');
+      state.rows.push(location(START + 45000, 'replacement', 0,
+        { speedMps: 0 }));
+      state.now = START + 49000;
+      const { current } = await api.current('breakdown');
+      assert.equal(current.kind, null);
+      assert.equal(current.receivedAt, weak.srvCreated);
+    });
+
   it('bridges observed ambiguity between matching gait observations',
     async () => {
       const walk = activity(START, { rms: 1, nativeKind: 'walk' });
