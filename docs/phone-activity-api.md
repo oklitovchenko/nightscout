@@ -260,6 +260,90 @@ stops additional archive page reads and allows already shared loads to finish.
 Invalid edges return HTTP 400. Authentication, cache headers, and storage
 errors follow the other activity endpoints.
 
+## Measured motion signal
+
+`GET /api/v1/phone-activity/signal` exposes the AAPS feature
+`accelerometer.features.centeredRmsMps2` in m/s². It uses the same
+`api:devicestatus:read` permission, `private, no-store` policy, 48-hour
+horizon, source selection and disabled-sharing fence as history.
+
+Pass either `from` and `to` (up to 3 hours), or `edges` (2 to 193
+strictly increasing values across up to 48 hours). All ranges are half-open
+and use UTC epoch milliseconds. The server stops traversing archive pages
+when a request is abandoned. The normal HTTP 400, 401 and 503 rules apply.
+
+Both modes return `schemaVersion: 1`, `unit: "m/s²"` and `coverage`.
+Coverage clips the requested times to the latest 48 hours and the current
+server time. It is `null` outside that horizon. It describes the time range
+the endpoint can serve. Actual measurement coverage is reported separately.
+
+With `from=1800000050000&to=1800000060000`, a synthetic response is:
+
+```json
+{
+  "schemaVersion": 1,
+  "unit": "m/s²",
+  "coverage": { "from": 1800000050000, "to": 1800000060000 },
+  "from": 1800000050000,
+  "to": 1800000060000,
+  "slots": [
+    {
+      "start": 1800000050000,
+      "end": 1800000055000,
+      "measuredAt": 1800000054960,
+      "rmsMps2": 1.25,
+      "sampleCoverage": 1
+    }
+  ],
+  "gaps": [{ "from": 1800000055000, "to": 1800000060000 }]
+}
+```
+
+Slots keep their original five-second boundaries. Clip drawing to coverage.
+`measuredAt` is the timestamp of the last accelerometer sample. A later
+Android or step event cannot move it. `sampleCoverage` is the fraction of
+40 ms sampling cells with a real sample. Only complete, validated
+accelerometer slots contribute. Identical copies count once. A disputed
+slot, a partial measurement or an absent slot produces a gap inside
+coverage. A genuine RMS of zero remains a valid measurement.
+
+With `edges=1800000050000,1800000060000,1800000070000`, the same records
+produce these `bins` when the request is within the available time horizon:
+
+```json
+[
+  {
+    "start": 1800000050000,
+    "end": 1800000060000,
+    "meanRmsMps2": 1.25,
+    "maxRmsMps2": 1.25,
+    "measuredMs": 5000,
+    "missingMs": 5000
+  },
+  {
+    "start": 1800000060000,
+    "end": 1800000070000,
+    "meanRmsMps2": null,
+    "maxRmsMps2": null,
+    "measuredMs": 0,
+    "missingMs": 10000
+  }
+]
+```
+
+The response includes every requested bin in order. The mean weights each
+five-second RMS by its time overlap with the covered portion of the bin.
+The maximum uses the same contributing slots. `measuredMs` counts the
+interval covered by eligible slots. It does not estimate accelerometer
+uptime. `measuredMs + missingMs` equals the full bin width. Both RMS
+values are null when `measuredMs` is zero. Draw partial bins separately so
+the line does not imply continuity across unseen measurements.
+
+The signal measures device acceleration, including changes when the phone
+rotates or vibrates. It can coexist with walking or vehicle classifications
+at the same time. The endpoint contains no raw sensor samples, GPS values
+or device identifiers. It does not change the activity classifier.
+
 ## Server behavior
 
 The server uses original measurement times to correlate motion and GPS.

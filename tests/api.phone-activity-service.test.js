@@ -2,6 +2,9 @@
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const express = require('express');
+const request = require('./fixtures/phone-activity-request');
+const createPhoneActivityRouter = require('../lib/api/phone-activity');
 const { createPhoneActivity } = require('../lib/server/phone-activity');
 const { buildTimeline } = require('../lib/server/phone-activity/timeline');
 const summarize = require('../lib/server/phone-activity/summary');
@@ -121,6 +124,142 @@ function fixture(rows, now) {
 }
 
 describe('Phone activity from devicestatus', () => {
+  it('serves the same measured RMS over HTTP during walking and transport',
+    async () => {
+      for (const kind of ['walk', 'vehicle']) {
+        const rows = [0, 20000, 40000, 60000].map((time) =>
+          activity(START + time, { nativeKind: kind, rms: 0.75 }));
+        if (kind === 'vehicle') {
+          rows.push(location(START + 59000, 'gps', 0, { speedMps: 12 }),
+            location(START + 78000, 'gps', 0.001, { speedMps: 12 }));
+        }
+        const { api } = fixture(rows, START + 83000);
+        const app = express();
+        app.use(createPhoneActivityRouter({
+          phoneActivity: api,
+          authorization: {
+            resolveWithRequest(req, done) { done(null, { defaults: false }); },
+            checkMultiple(permission) {
+              return permission === 'api:devicestatus:read';
+            }
+          }
+        }));
+        const range = 'from=' + (START + 75000) + '&to=' + (START + 80000);
+        const history = await request(app, '/history?movement=1&' + range);
+        assert.equal(history.status, 200);
+        assert.equal(JSON.parse(history.body).slots[0].kind, kind);
+        assert.ok(!Object.hasOwn(JSON.parse(history.body).slots[0], 'signal'));
+        const signal = await request(app, '/signal?' + range);
+        assert.equal(signal.status, 200);
+        assert.deepEqual(JSON.parse(signal.body).slots, [{
+          start: START + 75000, end: START + 80000,
+          measuredAt: START + 79960, rmsMps2: 0.75, sampleCoverage: 1
+        }]);
+      }
+    });
+
+  it('plots only valid unique RMS slots at the original accelerometer time',
+    async () => {
+      const report = activity(START,
+        { rms: [0, 0.5, 1, 2], nativeKind: 'still' });
+      const [zero, partial, lowCoverage] = report.aapsActivity.slots;
+      // An Android event after the last accelerometer sample changes only the
+      // slot timestamp, and a strong measurement may disagree with STILL.
+      zero.native[0].measuredAt = zero.measuredAt = zero.end - 1;
+      partial.quality = 'partial';
+      Object.assign(partial.accelerometer, {
+        sampleCount: 80, occupiedBins: 80, coverageRatio: 80 / 125,
+        maxGapMs: 100, features: null
+      });
+      Object.assign(lowCoverage.accelerometer, {
+        sampleCount: 90, occupiedBins: 90, coverageRatio: 90 / 125, maxGapMs: 80
+      });
+      const copy = structuredClone(report);
+      copy._id += ':retry';
+      const conflicting = structuredClone(report);
+      conflicting._id += ':conflict';
+      conflicting.aapsActivity.slots[3].accelerometer.features.centeredRmsMps2 =
+        3;
+      const unavailable = activity(START + 20000, { status: 'unavailable' });
+      const { api } = fixture([report, copy, conflicting, unavailable],
+        START + 45000);
+      const end = START + 45000;
+      const detailed = await api.signal([START, end], false);
+      assert.deepEqual(detailed, {
+        schemaVersion: 1, unit: 'm/s²', coverage: { from: START, to: end },
+        from: START, to: end,
+        slots: [
+          { start: START, end: START + 5000, measuredAt: START + 4960,
+            rmsMps2: 0, sampleCoverage: 1 },
+          { start: START + 10000, end: START + 15000,
+            measuredAt: START + 14960, rmsMps2: 1, sampleCoverage: 90 / 125 }
+        ],
+        gaps: [
+          { from: START + 5000, to: START + 10000 },
+          { from: START + 15000, to: end }
+        ]
+      });
+      const partialBin = (await api.signal([START, end], true)).bins[0];
+      assert.equal(partialBin.measuredMs, 10000);
+      assert.equal(partialBin.missingMs, 35000);
+      assert.equal(partialBin.meanRmsMps2, 0.5);
+      assert.equal(partialBin.maxRmsMps2, 1);
+    });
+
+  it('weighs RMS by time and clips uneven edges at the history horizon',
+    async () => {
+      const hour = 3600000;
+      const page = START - START % (3 * hour);
+      const now = page + 48 * hour - 7500;
+      const { api } = fixture([
+        activity(page - 20000, { rms: [1, 1, 2, 2] }),
+        activity(page, { rms: [6, 6, 6, 6] })
+      ], now);
+      const edges = [page - 11000, page - 3000, page + 3000, page + 13000,
+        page + 24000, page + 30000];
+      const { coverage, bins } = await api.signal(edges, true);
+      assert.deepEqual(coverage, { from: page - 7500, to: edges.at(-1) });
+      assert.deepEqual(bins.map(({ meanRmsMps2, maxRmsMps2, measuredMs,
+        missingMs }) => [meanRmsMps2, maxRmsMps2, measuredMs, missingMs]), [
+        [2, 2, 4500, 3500], [4, 6, 6000, 0], [6, 6, 10000, 0],
+        [6, 6, 7000, 4000], [null, null, 0, 6000]
+      ]);
+      assert.deepEqual(await api.signal([now + 5000, now + 10000], false), {
+        schemaVersion: 1, unit: 'm/s²', coverage: null,
+        from: now + 5000, to: now + 10000, slots: [], gaps: []
+      });
+    });
+
+  it('withdraws cached signal after disable and resumes at the next full slot',
+    async () => {
+      const hour = 3600000;
+      const restart = START + 8 * hour;
+      const { api, state } = fixture([activity(START)], restart);
+      assert.equal((await api.signal([START, START + 20000], false))
+        .slots.length, 4);
+      // The disable is in the past relative to the new report but leaves
+      // the first slot of the restarted session straddling the fence.
+      state.rows.push(activity(restart - 18000,
+        { status: 'disabled', age: 1000 }),
+      activity(restart, { id: NEW_SESSION, seq: 2, rms: 7 }));
+      state.now = restart + 23000;
+      const { slots, gaps } = await api.signal([START, START + 20000], false);
+      assert.deepEqual(slots, []);
+      assert.deepEqual(gaps, [{ from: START, to: START + 20000 }]);
+      const { bins } = await api.signal([START, restart + 20000], true);
+      assert.equal(bins[0].measuredMs, 15000);
+      assert.equal(bins[0].meanRmsMps2, 7);
+    });
+
+  it('keeps the aggregated mean finite for finite raw features', async () => {
+    const { api } = fixture([activity(START, {
+      rms: [0, Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE]
+    })], START + 23000);
+    const { bins } = await api.signal([START, START + 20000], true);
+    assert.ok(Number.isFinite(bins[0].meanRmsMps2));
+    assert.equal(bins[0].maxRmsMps2, Number.MAX_VALUE);
+  });
+
   it('keeps a fresh receipt without assigning an unresolved movement kind',
     async () => {
       const report = activity(START, { rms: [0.03, 0.03, 0.03, 8] });
@@ -1391,6 +1530,9 @@ describe('Phone activity from devicestatus', () => {
         const report = await api.current();
         assert.equal(report.current.measuredAt, START + 19960);
         assert.equal((await api.history(START, START + 20000)).slots.length, 4);
+        const signal = await api.signal([START, START + 20000], false);
+        assert.deepEqual(signal.slots.map(({ rmsMps2 }) => rmsMps2),
+          [0.03, 0.03, 0.03, 0.03]);
         const edges = [START, START + 15000, START + 23000];
         const { bins } = await api.summary(edges);
         assert.deepEqual(bins.map((bin) => [bin.kind, bin.missingMs]),

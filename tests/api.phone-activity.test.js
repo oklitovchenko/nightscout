@@ -2,8 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
-const { IncomingMessage, ServerResponse } = require('node:http');
-const { Duplex } = require('node:stream');
+const request = require('./fixtures/phone-activity-request');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const createApi = require('../lib/api');
@@ -13,43 +12,6 @@ const createWares = require('../lib/middleware');
 const BASE = '/api/v1/phone-activity';
 const FROM = 1_740_000_000_000;
 const TO = FROM + 20_000;
-
-// Exercise the Express stack and HTTP response without a local listener.
-function request (app, url, headers = {}, method = 'GET', onResponse) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    const socket = new Duplex({
-      read () {},
-      write (chunk, encoding, done) {
-        chunks.push(chunk);
-        done();
-      }
-    });
-    socket.remoteAddress = '127.0.0.1';
-    const req = new IncomingMessage(socket);
-    req.method = method;
-    req.url = url;
-    req.headers = headers;
-    req.httpVersionMajor = 1;
-    req.httpVersionMinor = 0;
-    req.push(null);
-
-    const res = new ServerResponse(req);
-    res.assignSocket(socket);
-    res.on('error', reject);
-    res.on('finish', () => {
-      socket.destroy();
-      const response = Buffer.concat(chunks).toString('utf8');
-      const body = response.slice(response.indexOf('\r\n\r\n') + 4);
-      resolve({ status: res.statusCode, headers: res.getHeaders(), body });
-    });
-    if (onResponse) {
-      res.on('close', () => resolve({ closed: true }));
-      onResponse(res, socket);
-    }
-    app(req, res);
-  });
-}
 
 function fixture (authDefaultRoles = 'denied') {
   const app = express();
@@ -119,6 +81,59 @@ function fixture (authDefaultRoles = 'denied') {
 }
 
 describe('Phone activity read API', function () {
+  it('protects both signal modes and validates exclusive bounded ranges',
+    async function () {
+      const { app, bearer, calls, ctx, entriesToken } = fixture();
+      const publicDefaults = fixture('readable').app;
+      const path = BASE + '/signal?';
+      const range = `from=${FROM}&to=${TO}`;
+      const edgeQuery = `edges=${FROM}%2C${TO}`;
+      const headers = { authorization: 'Bearer ' + bearer };
+      ctx.phoneActivity.signal = async (edges, aggregate, signal) => {
+        calls.push([edges, aggregate, signal.aborted]);
+        return { schemaVersion: 1, unit: 'm/s²' };
+      };
+      for (const query of [range, edgeQuery]) {
+        assert.equal((await request(publicDefaults, path + query)).status,
+          401);
+        for (const credentials of ['', '&token=' + entriesToken]) {
+          const result = await request(app, path + query + credentials);
+          assert.equal(result.status, 401);
+          assert.equal(result.headers['cache-control'], 'private, no-store');
+        }
+      }
+      for (const query of ['', range + '&' + edgeQuery,
+        `from=${FROM}&from=${FROM}&to=${TO}`,
+        `from=${FROM}&to=${FROM + 10_800_001}`, `edges=${TO},${FROM}`,
+        `edges=${FROM},${FROM + 172_800_001}`, edgeQuery + '&' + edgeQuery,
+        'edges=' + Array.from({ length: 194 }, (_, i) => FROM + i).join(',')]) {
+        const result = await request(app, path + query, headers);
+        assert.equal(result.status, 400);
+        assert.equal(result.headers['cache-control'], 'private, no-store');
+      }
+      assert.deepEqual(calls, []);
+      for (const query of [range, edgeQuery]) {
+        const result = await request(app, path + query, headers);
+        assert.equal(result.status, 200);
+        assert.equal(result.headers['cache-control'], 'private, no-store');
+        assert.deepEqual(JSON.parse(result.body),
+          { schemaVersion: 1, unit: 'm/s²' });
+      }
+      assert.deepEqual(calls, [[[FROM, TO], false, false],
+        [[FROM, TO], true, false]]);
+      ctx.phoneActivity.signal = async () => {
+        throw new Error('private storage detail');
+      };
+      const failure = await request(app, path + edgeQuery, headers);
+      assert.equal(failure.status, 503);
+      assert.equal(failure.headers['cache-control'], 'private, no-store');
+      assert.deepEqual(JSON.parse(failure.body), {
+        status: 503, message: 'Phone activity unavailable'
+      });
+      assert.equal((await request(app, path + edgeQuery, headers, 'POST'))
+        .status, 404);
+    });
+
   it('requires both scalar flags and existing read permission for breakdown',
     async function () {
       const { app, bearer, ctx } = fixture('readable');
@@ -312,27 +327,29 @@ describe('Phone activity read API', function () {
       assert.deepEqual(calls, []);
     });
 
-  it('aborts summary work when the connection closes before a response',
+  it('aborts summary and signal when the connection closes before a response',
     async function () {
       const { app, bearer, ctx } = fixture();
       const headers = { authorization: 'Bearer ' + bearer };
-      let disconnect, response, activeSignal;
-      ctx.phoneActivity.summary = (_edges, signal) => {
-        activeSignal = signal;
-        return new Promise(resolve => {
-          signal.addEventListener('abort', () => resolve({ bins: [] }),
-            { once: true });
-          disconnect();
-        });
-      };
-      const result = await request(app, BASE + `/summary?edges=${FROM},${TO}`,
-        headers, 'GET', (res, socket) => {
-          response = res;
-          disconnect = () => socket.destroy();
-        });
-      assert.equal(result.closed, true);
-      assert.equal(activeSignal.aborted, true);
-      assert.equal(response.headersSent, false);
+      for (const route of ['summary', 'signal']) {
+        let disconnect, response, activeSignal;
+        ctx.phoneActivity[route] = (...args) => {
+          activeSignal = args[route === 'summary' ? 1 : 2];
+          return new Promise(resolve => {
+            activeSignal.addEventListener('abort',
+              () => resolve({ bins: [] }), { once: true });
+            disconnect();
+          });
+        };
+        const result = await request(app, BASE + `/${route}?edges=${FROM},${TO}`,
+          headers, 'GET', (res, socket) => {
+            response = res;
+            disconnect = () => socket.destroy();
+          });
+        assert.equal(result.closed, true);
+        assert.equal(activeSignal.aborted, true);
+        assert.equal(response.headersSent, false);
+      }
     });
 
   it('sanitizes summary failures and rejects writes', async function () {
