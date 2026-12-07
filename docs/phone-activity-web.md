@@ -28,6 +28,8 @@ so they stay legible in paired cells.
 
 The chart uses Sugar Glass artwork. Each phone motion icon shows three
 bars, with one, two, or three filled for low, medium, or high motion.
+Unfilled bars use a 1 CSS pixel outline at 30% opacity in current and
+history icons.
 Cycling has its own bike symbol and the connection mark matches the G2
 idle screen. History icons use the chart's time axis. With the detailed
 server response, tooltips list each measured class and its duration.

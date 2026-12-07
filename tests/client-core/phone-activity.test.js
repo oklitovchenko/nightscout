@@ -772,11 +772,13 @@ describe('phone activity on the chart', function () {
     const draw = () => renderHistory(layer, bins, scale, 5 * MINUTE, 30,
       label => label);
     const mark = () => layer.select('[role="img"]').node();
-    const images = () => Array.from(mark().querySelectorAll('image'), node => [
-      node.getAttributeNS('http://www.w3.org/1999/xlink', 'href').split('/').pop(),
-      Number(node.parentNode.getAttribute('x')),
-      Number(node.parentNode.getAttribute('width'))
-    ]);
+    const images = () => Array.from(mark().querySelectorAll('image, use'))
+      .flatMap(node => {
+        const href = node.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        return href ? [[href.split('/').pop(),
+          Number(node.parentNode.getAttribute('x')),
+          Number(node.parentNode.getAttribute('width'))]] : [];
+      });
     const label = 'Cycling · 27 sec, Walking · 27 sec, ' +
       'Phone movement · low · 1/3 · 0.001 sec';
     draw();
@@ -808,13 +810,17 @@ describe('phone activity on the chart', function () {
       bins[0].kindDurations = [['walk', 30000], [band, 30000]];
       draw();
       assert.deepStrictEqual(images(),
-        [['walk.svg', -20, 19], [band + '.svg?v=3', 1, 19]]);
+        [['walk.svg', -20, 19], [band + '.svg?v=4#motion-bars', 1, 19]]);
       const [person, bars] = mark().querySelectorAll('.activity-history-icon');
       assert.equal(person.getAttribute('viewBox'), '4 1 14 22');
       assert.equal(bars.getAttribute('viewBox'), '3 4 15 17');
       assert.equal(bars.getAttribute('height'), '40');
-      assert.equal(bars.querySelector('image').getAttribute('width'), '22');
+      assert.equal(bars.querySelector('image')
+        .hasAttributeNS('http://www.w3.org/1999/xlink', 'href'), false);
     }
+    bins[0].kind = 'bicycle';
+    draw();
+    assert.deepStrictEqual(images(), [['bicycle.svg', -20, 40]]);
   });
 
   it('shows history under the focus and live motion with IOB/COB', () => {
@@ -906,9 +912,9 @@ describe('phone activity on the chart', function () {
       assert.equal(details.hidden, true);
       assert.equal(partial.querySelector('.activity-history-level')
         .textContent, '•');
-      assert.match(partial.querySelector('image')
+      assert.match(partial.querySelector('use')
         .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
-      /\/motion_high\.svg\?v=3$/);
+      /\/motion_high\.svg\?v=4#motion-bars$/);
       assert.equal(low.getAttribute('aria-label'),
         'Рух телефона за частину інтервалу · 1/3 · 15 ' +
         client.translate('sec'));
@@ -926,15 +932,29 @@ describe('phone activity on the chart', function () {
       assert.equal(glyph.title, 'Active movement');
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
       assert.equal(cloud.querySelector('.activity-cloud-observation'), null);
+      const bars = cloud.querySelector('svg.activity-cloud-icon');
+      for (const [motion, title] of [
+        ['motion_low', 'Phone movement · low'],
+        ['motion_moderate', 'Phone movement · medium'],
+        ['motion_high', 'Phone movement · high']
+      ]) {
+        kind = motion;
+        chart.renderActivity();
+        assert.equal(glyph.hidden, true);
+        assert.equal(bars.hasAttribute('hidden'), false);
+        assert.equal(bars.getAttribute('aria-label'), title);
+        assert.equal(bars.querySelector('title').textContent, title);
+        assert.equal(bars.querySelector('use')
+          .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+        '/images/phone-activity/' + motion + '.svg?v=4#motion-bars');
+      }
       for (const [motion, icon, title] of [
-        ['motion_low', 'motion_low.svg?v=3', 'Phone movement · low'],
-        ['motion_moderate', 'motion_moderate.svg?v=3', 'Phone movement · medium'],
-        ['motion_high', 'motion_high.svg?v=3', 'Phone movement · high'],
         ['bicycle', 'bicycle.svg', 'Cycling'],
         ['vehicle', 'transport.svg', 'Phone in a vehicle']
       ]) {
         kind = motion;
         chart.renderActivity();
+        assert.equal(bars.hasAttribute('hidden'), true);
         assert.equal(glyph.getAttribute('src'),
           '/images/phone-activity/' + icon);
         assert.equal(glyph.title, title);

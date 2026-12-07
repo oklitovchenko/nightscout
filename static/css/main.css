@@ -364,7 +364,7 @@ a, a:visited, a:link {
   filter: drop-shadow(0 0 3px black);
 }
 
-.activity-cloud-icon:not([hidden]) + .activity-cloud-pills:not(:empty) {
+.activity-cloud-icon:not([hidden]) ~ .activity-cloud-pills:not(:empty) {
   margin-left: 4px;
 }
 
