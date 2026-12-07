@@ -21,11 +21,12 @@ Full-size history icons are 40×40 pixels with a two-pixel gap.
 Movement bars and human figures use a tighter viewport in the history row
 so they stay legible in paired cells.
 
-The icons shared with Sugar Glass use matching artwork. Phone motion
-levels show one to three bars, cycling has its own bike symbol, and the
-connection mark matches the G2 idle screen. History icons use the chart's
-time axis. With the detailed server response, tooltips list each measured
-class and its duration. Hover or tap a cell, or use Tab to enter the row
+The chart uses Sugar Glass artwork. Each phone motion icon shows three
+bars, with one, two, or three filled for low, medium, or high motion.
+Cycling has its own bike symbol and the connection mark matches the G2
+idle screen. History icons use the chart's time axis. With the detailed
+server response, tooltips list each measured class and its duration.
+Hover or tap a cell, or use Tab to enter the row
 and the arrow keys to move between marked cells. A majority class uses one
 icon. Without a majority, a cell with room shows distinct icons for its two
 longest measured classes. A narrower cell shows the longest class at a size that

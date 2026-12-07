@@ -34,8 +34,9 @@ SOFTWARE.
 
 EvenR phone-resting composition, motion bars, and connection mark
 
-The motion bars and connection mark match the native 22 px idle artwork
+The motion bars and connection mark come from the native 22 px idle artwork
 in Sugar Glass 0.17.97, revision 1a8be0b907c20b97c47ef42b1f362304f439ebd3.
+The web motion icons add outlines for unfilled levels.
 
 MIT License
 
