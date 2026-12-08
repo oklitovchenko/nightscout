@@ -1436,6 +1436,7 @@ describe('phone activity on the chart', function () {
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
       assert.equal(panel.querySelector('.current-activity-heading').textContent,
         'Current activity');
+      assert.equal(panel.lastElementChild.id, panel.getAttribute('aria-labelledby'));
       const trace = panel.querySelector('.activity-cloud-rms-chart');
       assert.equal(cloud.querySelector('.activity-cloud-rms-chart'), null);
       assert.equal(trace.hasAttribute('hidden'), false);

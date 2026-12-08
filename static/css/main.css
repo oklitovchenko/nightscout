@@ -342,6 +342,10 @@ a, a:visited, a:link {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
+  padding: 2px 5px;
+  border: 1px solid #777;
+  border-radius: 5px;
   color: #dedede;
   pointer-events: none;
 }
@@ -351,9 +355,19 @@ a, a:visited, a:link {
   max-width: 100%;
   overflow: hidden;
   color: inherit;
-  font: 600 13px/18px sans-serif;
+  font: 600 17px/22px sans-serif;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.current-activity-panel.current-activity-compact {
+  padding-left: 1px;
+  padding-right: 1px;
+}
+
+.current-activity-compact .current-activity-heading {
+  font-size: 14px;
+  line-height: 19px;
 }
 
 .current-activity-body {

@@ -34,7 +34,6 @@ module.exports = function (d3, window, units, layout) {
         <div class="activity-cloud-pills" hidden></div>
       </div>
       <section class="current-activity-panel" aria-labelledby="current-activity-heading" hidden>
-        <h2 class="current-activity-heading" id="current-activity-heading"></h2>
         <div class="current-activity-body">
           <img class="activity-cloud-icon" alt="" hidden>
           <svg class="activity-cloud-rms-chart" viewBox="0 0 96 24"
@@ -44,6 +43,7 @@ module.exports = function (d3, window, units, layout) {
               y1="23" y2="23" aria-hidden="true"></line>
           </svg>
         </div>
+        <h2 class="current-activity-heading" id="current-activity-heading"></h2>
       </section>
       <div class="activity-history-details" aria-hidden="true" hidden></div>
       <div class="activity-signal-details" aria-hidden="true" hidden></div>
