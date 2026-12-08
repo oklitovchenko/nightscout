@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('assert');
+const { readFileSync } = require('fs');
+const vm = require('vm');
 const d3 = require('../fixtures/d3');
 const { createSecureDOM } = require('../fixtures/secure-jsdom');
 const { installDomGlobals, restoreDomGlobals } =
@@ -217,6 +219,55 @@ describe('phone activity feed', function () {
     respondSignal(requests()[3], [null]);
     assert.equal(feed.isSignalUpdating(), false);
     assert.equal(feed.signal()[0].measuredMs, 0);
+  });
+
+  it('updates activity history and RMS in a browser without Array.at', async () => {
+    const browser = vm.createContext({
+      module: { exports: {} }, setTimeout, clearTimeout
+    });
+    vm.runInContext('delete Array.prototype.at', browser);
+    const copy = vm.runInContext('values => Array.from(values)', browser);
+    assert.equal(typeof copy([]).at, 'undefined');
+    vm.runInContext(readFileSync(require.resolve('../../lib/client/phone-activity'),
+      'utf8'), browser);
+    const requests = fakeRequests();
+    sent = requests.sent;
+    feed = browser.module.exports.createFeed(requests.request, () => {},
+      () => visible, () => now);
+
+    const liveEdges = () => copy([now - 2 * HOUR, now - HOUR, now]);
+    const historicalSignal = () => sent.find(xhr => xhr.data.edges ===
+      liveEdges().join(',') && xhr.url.endsWith('/signal'));
+    feed.setHistoryWindow(liveEdges(), true);
+    feed.setSignalWindow(liveEdges(), true);
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    await afterLayout();
+    respondHistory(sent.find(xhr => xhr.url.endsWith('/summary')), ['walk', null]);
+    respondSignal(historicalSignal(), [{ mean: 1 }, { mean: 2 }]);
+
+    now += 5000;
+    feed.setSignalWindow(liveEdges(), true);
+    assert.equal(feed.history()[0].kind, 'walk');
+    assert.equal(feed.signal()[1].meanRmsMps2, 2);
+    const raw = sent.find(xhr => xhr.data.from !== undefined);
+    const { to } = raw.data;
+    raw.resolve({ ...raw.data, schemaVersion: 1, unit: 'm/s²', slots: [
+      { start: to - 5000, end: to, measuredAt: to - 40, rmsMps2: 1 }
+    ] });
+    respondSignal(sent[sent.length - 1], [null, null, null, null, { mean: 1 }]);
+    assert.equal(feed.currentRms().bins[4].meanRmsMps2, 1);
+
+    now += MINUTE;
+    feed.setSignalWindow(liveEdges(), true);
+    await afterLayout();
+    const pending = historicalSignal();
+    now += 5000;
+    feed.setSignalWindow(liveEdges(), true);
+    assert.equal(pending.aborted, false);
+    respondSignal(pending, [{ mean: 3 }, { mean: 4 }]);
+    assert.equal(feed.signal()[1].meanRmsMps2, 4);
   });
 
   it('requests five server averages ending at the latest fresh RMS', () => {
