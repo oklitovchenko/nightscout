@@ -49,8 +49,11 @@ history cells. History omits phone resting and intensity-only icons.
 
 The chart uses Sugar Glass artwork. The labeled current activity panel
 sits below the forecast and to the right of the two historical rows.
-The icon and mini chart sit side by side above the caption, within a gray
-frame. When there is no forecast space,
+The icon and mini chart fill a rounded frame, with the caption underneath.
+The latest measured RMS bar sets the frame glow. Blue is steady below 2 m/s²,
+amber pulses slowly from 2, and red pulses faster from 6. The frame is gray
+without a current RMS measurement. Reduced-motion settings keep the glow steady.
+When there is no forecast space,
 the panel has its own row above the overview. IOB and COB stay in the
 main plot. The mini chart shows up to five bars across the three minutes ending at
 the latest server-validated accelerometer measurement. The server averages

@@ -1359,6 +1359,7 @@ describe('phone activity on the chart', function () {
       };
       const { cloud, iob, pills, show } = mountPills(env, client);
       const panel = env.document.querySelector('.current-activity-panel');
+      const frame = panel.querySelector('.current-activity-body');
       const glyph = panel.querySelector('.activity-cloud-icon');
       chart.refreshActivity();
       assert.ok(chart.contextHeight < before);
@@ -1437,11 +1438,15 @@ describe('phone activity on the chart', function () {
       assert.equal(panel.querySelector('.current-activity-heading').textContent,
         'Current activity');
       assert.equal(panel.lastElementChild.id, panel.getAttribute('aria-labelledby'));
+      assert.equal(frame.nextElementSibling, panel.lastElementChild);
       const trace = panel.querySelector('.activity-cloud-rms-chart');
       assert.equal(cloud.querySelector('.activity-cloud-rms-chart'), null);
       assert.equal(trace.hasAttribute('hidden'), false);
       assert.equal(glyph.nextElementSibling, trace);
-      assert.equal(trace.getAttribute('aria-label'), 'RMS over the last 3 minutes');
+      assert.equal(trace.getAttribute('aria-label'),
+        'RMS over the last 3 minutes · Mean RMS 6 m/s²');
+      assert.equal(trace.querySelector('title').textContent,
+        'RMS over the last 3 minutes');
       const [first, latest] = trace.querySelectorAll('.activity-cloud-rms-bar');
       assert.equal(trace.querySelectorAll('.activity-cloud-rms-bar').length, 2);
       assert.equal(+first.getAttribute('height'), 1);
@@ -1450,12 +1455,26 @@ describe('phone activity on the chart', function () {
       assert.ok(+latest.getAttribute('x') > 75);
       assert.ok(+latest.getAttribute('x') + +latest.getAttribute('width') < 96);
       assert.equal(latest.dataset.intensity, 'high');
+      assert.equal(frame.dataset.intensity, 'high');
+      for (const [mean, intensity] of [[2, 'moderate'], [0.2, 'low'], [0, 'quiet']]) {
+        rms.bins[4].meanRmsMps2 = mean;
+        chart.renderActivity();
+        assert.equal(frame.dataset.intensity, intensity);
+      }
+      rms.bins[4].measuredMs = 0;
+      chart.renderActivity();
+      assert.equal(trace.hasAttribute('hidden'), false);
+      assert.equal(frame.hasAttribute('data-intensity'), false);
+      assert.equal(trace.getAttribute('aria-label'), 'RMS over the last 3 minutes');
+      rms.bins[4].measuredMs = 36000;
+      const sharedTraceWidth = parseFloat(trace.style.width);
       for (const motion of ['motion_low', 'motion_moderate', 'motion_high']) {
         kind = motion;
         chart.renderActivity();
         assert.equal(glyph.hidden, true);
         assert.equal(panel.querySelector('svg.activity-cloud-icon'), null);
         assert.equal(trace.hasAttribute('hidden'), false);
+        assert.ok(parseFloat(trace.style.width) > sharedTraceWidth);
       }
       for (const [motion, icon, title] of [
         ['walk', 'walk.svg', 'Walking'],
@@ -1476,6 +1495,7 @@ describe('phone activity on the chart', function () {
       rms = null;
       chart.renderActivity();
       assert.equal(trace.hasAttribute('hidden'), true);
+      assert.equal(frame.hasAttribute('data-intensity'), false);
       for (const motion of [null, 'unknown', 'disconnected']) {
         kind = motion;
         chart.renderActivity();
