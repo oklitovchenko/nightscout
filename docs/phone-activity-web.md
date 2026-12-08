@@ -42,6 +42,8 @@ activity icons.
 
 Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
 Full-size history icons are 40×40 pixels with a two-pixel gap.
+The icons shrink on short plots. Live refreshes keep the previous icons
+at their original times until a response arrives for the current cells.
 Human figures use a tighter viewport so they stay legible in paired
 history cells. History omits phone resting and intensity-only icons.
 

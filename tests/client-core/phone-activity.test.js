@@ -410,21 +410,64 @@ describe('phone activity feed', function () {
     assert.strictEqual(feed.history(), null);
   });
 
-  it('keeps the original live intervals visible during a small time shift',
+  it('keeps activity icons through a live refresh and clears them for a zoom',
     async () => {
       const start = now - HOUR;
       const end = now;
-      feed.setHistoryWindow([start, end], true);
+      const move = ms => feed.setHistoryWindow([start + ms, end + ms], true);
+      const historyRequests = () => sent.filter(xhr => xhr.url.endsWith('/summary'));
+      move(0);
       feed.sync(credentials);
       sent[0].resolve(unavailable);
       await afterLayout();
       respondHistory(sent[1], ['stationary']);
-      feed.setHistoryWindow([start + 5000, end + 5000], true);
+      now += 30000;
+      move(30000);
       assert.deepStrictEqual(feed.history(), [{
         index: 0, start, end, kind: 'stationary'
       }]);
+      await afterLayout();
+      assert.equal(historyRequests().length, 1);
+
+      now += 30000;
+      move(MINUTE);
+      await afterLayout();
+      const pending = historyRequests()[1];
+      now += 5000;
+      move(MINUTE + 5000);
+      assert.equal(pending.aborted, false);
+      assert.equal(feed.history()[0].end, end);
+      respondHistory(pending, ['walk']);
+      assert.equal(feed.history()[0].end, end + MINUTE);
+      assert.equal(feed.history()[0].kind, 'walk');
+
       feed.setHistoryWindow([start - HOUR, end], true);
       assert.equal(feed.history(), null);
+    });
+
+  it('keeps icons during resizes that change the number of history cells',
+    async () => {
+      const focusRange = 3 * HOUR;
+      const scale = d3.scaleTime().domain([now - focusRange, now])
+        .range([0, 712]);
+      const first = historyViewport(scale, now).edges;
+      feed.setHistoryWindow(first, true, focusRange);
+      feed.sync(credentials);
+      sent[0].resolve(unavailable);
+      await afterLayout();
+      respondHistory(sent[1], Array(first.length - 1).fill('walk'));
+      const previous = feed.history();
+      scale.range([0, 714]);
+      const next = historyViewport(scale, now).edges;
+      assert.equal(next.length, first.length + 1);
+      assert.ok(first[0] - next[0] > MINUTE);
+      feed.setHistoryWindow(next, true, focusRange);
+      assert.strictEqual(feed.history(), previous);
+      await afterLayout();
+      assert.equal(sent[2].data.edges, next.join(','));
+      respondHistory(sent[2], Array(next.length - 1).fill('bicycle'));
+      assert.equal(feed.history()[0].start, next[0]);
+      assert.equal(feed.history()[0].kind, 'bicycle');
     });
 
   it('clears movement and history immediately on access loss', async () => {
@@ -910,7 +953,7 @@ describe('phone activity on the chart', function () {
     assert.match(layer.select('.activity-signal-label').text(), /Очікуємо виміри/);
   });
 
-  it('keeps RMS when icons arrive, the chart shrinks or the window changes',
+  it('keeps history icons and RMS visible when the chart shrinks',
     () => {
       const env = createSecureDOM('<!doctype html><html><body></body></html>');
       const state = installDomGlobals(env);
@@ -921,11 +964,17 @@ describe('phone activity on the chart', function () {
         const { chart } = client;
         const before = chart.context.attr('transform');
         let edges;
+        let iconEdges;
         let hasHistory = false;
         let bins = [];
+        const icon = () => env.document.querySelector('.focus-activity svg');
         client.phoneActivity = {
-          current: () => null, hasHistory: () => hasHistory, history: () => null,
-          hasSignal: () => true, signal: () => bins, setHistoryWindow: () => {},
+          current: () => null, hasHistory: () => hasHistory,
+          history: () => hasHistory && iconEdges ? [{
+            index: 1, start: iconEdges[1], end: iconEdges[2], kind: 'walk'
+          }] : null,
+          hasSignal: () => true, signal: () => bins,
+          setHistoryWindow: next => { iconEdges = next; },
           setSignalWindow: next => { edges = next; }
         };
         chart.refreshActivity();
@@ -942,6 +991,7 @@ describe('phone activity on the chart', function () {
         chart.refreshActivity();
         assert.equal(chart.activityHeight, 40);
         assert.equal(chart.signalHeight, 39);
+        assert.equal(+icon().getAttribute('height'), 40);
         const width = chart.xScale.range()[1];
         client.layout.width = 390;
         client.layout.height = 145;
@@ -951,11 +1001,15 @@ describe('phone activity on the chart', function () {
         assert.ok(chart.signalHeight > 0);
         assert.ok(edges.length > 2);
         assert.match(label().textContent, /Waiting for accelerometer/);
+        assert.ok(chart.activityHeight > 0 && chart.activityHeight < 40);
+        assert.equal(+icon().getAttribute('height'), chart.activityHeight);
         assert.equal(env.document.querySelector('.focus-signal .activity-signal-bar'),
           null);
         client.layout.height = 92;
         chart.update(false);
         assert.ok(chart.signalHeight > 0);
+        assert.ok(chart.activityHeight > 0);
+        assert.equal(+icon().getAttribute('height'), chart.activityHeight);
         assert.ok(env.document.querySelector('.focus-signal .activity-signal-baseline'));
         assert.equal(label().textContent, 'RMS');
       } finally {
