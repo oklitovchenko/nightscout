@@ -31,6 +31,29 @@ there is no newer one, preserves manually recorded changes and avoids
 duplicates. The adapter and its query are versioned with the release.
 It does not need an API token.
 
+## Reviewed local image cleanup
+
+Deployments retain local images unless `image_cleanup_plan` is supplied.
+After infrastructure preview and review, provide JSON with `targetImage`
+and `rollbackImage` as immutable `sha256:` digests, `cleanupImages` as an
+array of 1–25 unique approved digests, and `minimumFreeMiB` as an integer
+from 1 to 999999. Use an explicit published `image_tag`; its resolved
+manifest must match `targetImage`. The candidate list must exclude both
+protected digests. Unknown fields or invalid values stop the workflow
+before it writes production settings.
+
+The workflow passes `beforePull` to `NightscoutDeployApplication`. The
+infrastructure runner checks protected containers and releases, ECR
+recoverability, and available space under the deployment lock. A missing
+or insufficient cleanup plan does not enable broader pruning. The minimum
+is a reviewed guardrail, not a guarantee of extraction capacity. No ECR
+retention policy, volume, or application-data cleanup is performed.
+
+This requires the infrastructure document with cleanup support to be
+applied first. Preview and cleanup-only remain infrastructure operations.
+Candidates and rollback are reviewed per release; this workflow does not
+infer stale images or select rollback versions automatically.
+
 ## Application access
 
 Set `NIGHTSCOUT_ACCESS_OPTIONS_JSON` in the GitHub `production` environment

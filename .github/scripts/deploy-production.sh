@@ -1,6 +1,19 @@
 #!/bin/sh
 set -eu
 
+cleanup_parameters='{}'
+if [ -n "${IMAGE_CLEANUP_PLAN:-}" ]; then
+  if ! cleanup_parameters=$(printf '%s' "$IMAGE_CLEANUP_PLAN" |
+    jq -ce -f .github/scripts/validate-image-cleanup-plan.jq); then
+    echo 'Provide a valid reviewed image cleanup plan.' >&2
+    exit 1
+  fi
+  if [ -z "$IMAGE_TAG" ]; then
+    echo 'A cleanup plan requires an explicit published image tag.' >&2
+    exit 1
+  fi
+fi
+
 access=$(printf '%s' "${ACCESS_CONFIG:?Set NIGHTSCOUT_ACCESS_OPTIONS_JSON}" |
   jq -ce -f deploy/ec2/validate-nightscout-access.jq)
 
@@ -30,6 +43,14 @@ if [ -n "$IMAGE_TAG" ]; then
     exit 1
   fi
   printf 'Deploying %s (%s)\n' "$IMAGE_TAG" "$IMAGE_DIGEST"
+fi
+
+if [ "$cleanup_parameters" != '{}' ]; then
+  expected_image=$(printf '%s' "$cleanup_parameters" | jq -r '.image[0]')
+  if [ "$expected_image" != "$IMAGE_DIGEST" ]; then
+    echo 'Published image does not match the reviewed cleanup target.' >&2
+    exit 1
+  fi
 fi
 
 if ! settings=$(printf '%s\n%s\n' "$RUNTIME_CONFIG" "$RUNTIME_SECRET" |
@@ -87,8 +108,9 @@ version=$(printf '%s' "$settings" |
     --overwrite --query Version --output text)
 unset settings
 
-parameters=$(jq -cn --arg image "$IMAGE_DIGEST" --arg version "$version" '
-  {configVersion: [$version]}
+parameters=$(jq -cn --arg image "$IMAGE_DIGEST" --arg version "$version" \
+  --argjson cleanup "$cleanup_parameters" '
+  $cleanup + {configVersion: [$version]}
   + (if $image == "" then {} else {image: [$image]} end)')
 command=$(aws ssm send-command --document-name NightscoutDeployApplication \
   --instance-ids "$TARGET_INSTANCE" --parameters "$parameters" \
