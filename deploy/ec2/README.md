@@ -3,7 +3,8 @@
 The image packages these files under `/opt/deploy`. Systems Manager
 extracts them from the selected image and runs `deploy.sh` on EC2.
 The script reads the requested settings version from Parameter Store,
-starts the container, and restores the previous release on failure.
+starts the container, and uses the local running image to restore service
+if the update fails.
 
 Successful builds publish ECR tags such as `15.0.9-my.22`, using the package
 version and workflow run number. Retries append the attempt, for example
@@ -31,28 +32,19 @@ there is no newer one, preserves manually recorded changes and avoids
 duplicates. The adapter and its query are versioned with the release.
 It does not need an API token.
 
-## Reviewed local image cleanup
+## Local image retention
 
-Deployments retain local images unless `image_cleanup_plan` is supplied.
-After infrastructure preview and review, provide JSON with `targetImage`
-and `rollbackImage` as immutable `sha256:` digests, `cleanupImages` as an
-array of 1–25 unique approved digests, and `minimumFreeMiB` as an integer
-from 1 to 999999. Use an explicit published `image_tag`; its resolved
-manifest must match `targetImage`. The candidate list must exclude both
-protected digests. Unknown fields or invalid values stop the workflow
-before it writes production settings.
+The deployment workflow calls `NightscoutDeployApplication` for each update.
+Under the deployment lock, the runner keeps the current and target images,
+then retains the verified running image after the update. If an update fails
+and the running image is restored, the runner removes the failed target.
+ECR supplies only the chosen deployment image. A settings-only update
+reuses the local image.
 
-The workflow passes `beforePull` to `NightscoutDeployApplication`. The
-infrastructure runner checks protected containers and releases, ECR
-recoverability, and available space under the deployment lock. A missing
-or insufficient cleanup plan does not enable broader pruning. The minimum
-is a reviewed guardrail, not a guarantee of extraction capacity. No ECR
-retention policy, volume, or application-data cleanup is performed.
-
-This requires the infrastructure document with cleanup support to be
-applied first. Preview and cleanup-only remain infrastructure operations.
-Candidates and rollback are reviewed per release; this workflow does not
-infer stale images or select rollback versions automatically.
+An older Nightscout image still referenced by a container or a different
+repository is retained and reported as a deployment failure. The rule
+applies to images of the Nightscout application and uses non-forced
+removal. Other services, volumes and application data are outside its scope.
 
 ## Application access
 
