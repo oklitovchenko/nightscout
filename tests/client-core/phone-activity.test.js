@@ -1324,7 +1324,7 @@ describe('phone activity on the chart', function () {
     assert.deepStrictEqual(images(), [['bicycle.svg', -20, 40]]);
   });
 
-  it('shows history under the focus and live motion with IOB/COB', () => {
+  it('keeps live activity separate from the history and forecast pills', () => {
     const env = createSecureDOM('<!doctype html><html><body></body></html>');
     const state = installDomGlobals(env);
     try {
@@ -1358,11 +1358,12 @@ describe('phone activity on the chart', function () {
         }
       };
       const { cloud, iob, pills, show } = mountPills(env, client);
-      const glyph = cloud.querySelector('.activity-cloud-icon');
+      const panel = env.document.querySelector('.current-activity-panel');
+      const glyph = panel.querySelector('.activity-cloud-icon');
       chart.refreshActivity();
       assert.ok(chart.contextHeight < before);
       assert.ok(overview.getAttribute('transform').includes(
-        String(chart.focusHeight + 60)));
+        String(chart.focusHeight + 60 + chart.activityPanelHeight)));
       assert.equal(+chart.xScale2.domain()[1] - +chart.xScale2.domain()[0],
         48 * HOUR);
       const labels = selector => [...env.document.querySelectorAll(selector)]
@@ -1433,11 +1434,12 @@ describe('phone activity on the chart', function () {
       assert.equal(glyph.alt, 'Active movement');
       assert.equal(glyph.title, 'Active movement');
       assert.match(glyph.getAttribute('src'), /\/static_activity\.svg$/);
-      assert.equal(cloud.querySelector('.activity-cloud-observation'), null);
-      const trace = cloud.querySelector('.activity-cloud-rms-chart');
-      assert.equal(cloud.querySelector('.activity-cloud-rms'), null);
+      assert.equal(panel.querySelector('.current-activity-heading').textContent,
+        'Current activity');
+      const trace = panel.querySelector('.activity-cloud-rms-chart');
+      assert.equal(cloud.querySelector('.activity-cloud-rms-chart'), null);
       assert.equal(trace.hasAttribute('hidden'), false);
-      assert.equal(trace.nextElementSibling, glyph);
+      assert.equal(glyph.nextElementSibling, trace);
       assert.equal(trace.getAttribute('aria-label'), 'RMS over the last 3 minutes');
       const [first, latest] = trace.querySelectorAll('.activity-cloud-rms-bar');
       assert.equal(trace.querySelectorAll('.activity-cloud-rms-bar').length, 2);
@@ -1451,10 +1453,14 @@ describe('phone activity on the chart', function () {
         kind = motion;
         chart.renderActivity();
         assert.equal(glyph.hidden, true);
-        assert.equal(cloud.querySelector('svg.activity-cloud-icon'), null);
+        assert.equal(panel.querySelector('svg.activity-cloud-icon'), null);
         assert.equal(trace.hasAttribute('hidden'), false);
       }
       for (const [motion, icon, title] of [
+        ['walk', 'walk.svg', 'Walking'],
+        ['run', 'run.svg', 'Running'],
+        ['walk_irregular', 'walk_irregular.svg', 'Irregular walking'],
+        ['phone_resting', 'phone_resting.svg', 'Phone resting'],
         ['bicycle', 'bicycle.svg', 'Cycling'],
         ['vehicle', 'transport.svg', 'Phone in a vehicle']
       ]) {
@@ -1496,6 +1502,8 @@ describe('phone activity on the chart', function () {
       chart.theBrush.call(chart.brush.move, range.map(chart.xScale2));
       chart.update(false);
       assert.equal(glyph.hidden, true);
+      assert.equal(panel.hidden, true);
+      assert.equal(glyph.getAttribute('src'), null);
       assert.equal(cloud.hidden, false);
       assert.ok(labels(focus).length);
       assert.ok(labels(focus).every(label => label.startsWith('Running')));
@@ -1508,10 +1516,70 @@ describe('phone activity on the chart', function () {
       client.now = overviewEnd;
       chart.theBrush.call(chart.brush.move, live.map(chart.xScale2));
       chart.update(false);
+      assert.equal(panel.hidden, false);
+      assert.equal(glyph.title, 'No activity connection');
       assert.ok(labels(focus).some(label => label.startsWith('In transport')));
       assert.deepStrictEqual(labels('.context-activity g'), []);
     } finally {
       restoreDomGlobals(state);
     }
   });
+
+  it('lays out the current panel beneath the forecast even before history arrives',
+    () => {
+      const env = createSecureDOM('<!doctype html><html><body></body></html>');
+      const state = installDomGlobals(env);
+      try {
+        const client = makeChart(d3, env.window, 'mg/dl', { width: 900, height: 385 });
+        const { chart } = client;
+        client.settings.showForecast = 'test';
+        client.sbx.pluginBase.forecastPoints.test = [0, 10, 20].map(minutes => ({
+          mills: client.now + minutes * MINUTE, mgdl: 105, type: 'forecast',
+          forecastType: 'test'
+        }));
+        let kind = null;
+        client.phoneActivity = {
+          current: () => kind, hasHistory: () => false, hasSignal: () => false,
+          history: () => null, setHistoryWindow: () => {}
+        };
+        const panel = env.document.querySelector('.current-activity-panel');
+        const glyph = panel.querySelector('img');
+        const trace = panel.querySelector('svg');
+        chart.update(false);
+        assert.equal(panel.hidden, true);
+        const previousFocus = chart.focusHeight;
+        kind = 'walk';
+        chart.refreshActivity();
+        assert.ok(chart.focusHeight < previousFocus);
+        const check = width => {
+          const left = parseFloat(panel.style.left);
+          const top = parseFloat(panel.style.top);
+          const height = parseFloat(panel.style.height);
+          assert.equal(glyph.hidden, false);
+          assert.equal(trace.hasAttribute('hidden'), true);
+          assert.ok(top >= chart.focusHeight + 20);
+          assert.ok(top + height <= chart.focusHeight + chart.prevActivityRoom);
+          assert.ok(left + parseFloat(panel.style.width) <= width);
+          assert.ok(parseFloat(glyph.style.height) > 0);
+        };
+        assert.equal(chart.activityPanelMode, 'inline');
+        assert.equal(parseFloat(panel.style.left), chart.xScale(client.now) + 8);
+        check(900);
+        client.layout.width = 390;
+        client.layout.height = 195;
+        chart.update(false);
+        assert.equal(chart.activityPanelMode, 'inline');
+        check(390);
+        client.settings.showForecast = '';
+        chart.update(false);
+        assert.equal(chart.activityPanelMode, 'row');
+        check(390);
+        kind = null;
+        chart.refreshActivity();
+        assert.equal(panel.hidden, true);
+        assert.equal(chart.activityPanelHeight, 0);
+      } finally {
+        restoreDomGlobals(state);
+      }
+    });
 });

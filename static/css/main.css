@@ -330,16 +330,41 @@ a, a:visited, a:link {
 }
 
 .activity-cloud[hidden], .activity-cloud-icon[hidden],
-.activity-cloud-pills[hidden],
-.activity-cloud-figure[hidden], .activity-cloud-rms-chart[hidden] {
+.activity-cloud-pills[hidden], .current-activity-panel[hidden],
+.activity-cloud-rms-chart[hidden] {
   display: none;
 }
 
-.activity-cloud-figure {
+.current-activity-panel {
+  position: absolute;
+  z-index: 1;
   display: flex;
-  flex: none;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  color: #dedede;
+  pointer-events: none;
+}
+
+.current-activity-heading {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: inherit;
+  font: 600 13px/18px sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current-activity-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+}
+
+.activity-cloud-icon:not([hidden]) + .activity-cloud-rms-chart:not([hidden]) {
+  margin-left: 8px;
 }
 
 .activity-cloud-rms-chart {
@@ -347,7 +372,6 @@ a, a:visited, a:link {
   flex: none;
   width: 96px;
   height: 24px;
-  margin-bottom: 2px;
   background: #171717;
   border-radius: 3px;
   pointer-events: auto;
@@ -373,21 +397,7 @@ a, a:visited, a:link {
 .activity-cloud-icon {
   display: block;
   flex: none;
-  width: 80px;
-  height: 80px;
   pointer-events: auto;
-}
-
-.activity-cloud-icon.activity-cloud-wide-icon {
-  width: 144px;
-}
-
-.activity-cloud-overlap .activity-cloud-icon {
-  filter: drop-shadow(0 0 3px black);
-}
-
-.activity-cloud-figure:not([hidden]) + .activity-cloud-pills:not([hidden]) {
-  margin-left: 4px;
 }
 
 .focus-activity [role="img"], .focus-signal [role="img"] {

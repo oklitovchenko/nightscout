@@ -31,17 +31,20 @@ module.exports = function (d3, window, units, layout) {
     <div class="majorPills"></div><div class="minorPills"></div>
     <div id="chartContainer">
       <div class="activity-cloud" hidden>
-        <div class="activity-cloud-figure" hidden>
+        <div class="activity-cloud-pills" hidden></div>
+      </div>
+      <section class="current-activity-panel" aria-labelledby="current-activity-heading" hidden>
+        <h2 class="current-activity-heading" id="current-activity-heading"></h2>
+        <div class="current-activity-body">
+          <img class="activity-cloud-icon" alt="" hidden>
           <svg class="activity-cloud-rms-chart" viewBox="0 0 96 24"
             preserveAspectRatio="none" role="img" hidden>
             <title></title>
             <line class="activity-signal-baseline" x1="0" x2="96"
               y1="23" y2="23" aria-hidden="true"></line>
           </svg>
-          <img class="activity-cloud-icon" alt="" hidden>
         </div>
-        <div class="activity-cloud-pills" hidden></div>
-      </div>
+      </section>
       <div class="activity-history-details" aria-hidden="true" hidden></div>
       <div class="activity-signal-details" aria-hidden="true" hidden></div>
     </div>`;

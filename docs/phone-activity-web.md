@@ -40,20 +40,23 @@ interval for the mean, peak, and measured coverage. The review chart
 remains glucose only. A server without the signal endpoint still shows
 activity icons.
 
-Current activity icons are 80×80 pixels, or 144×80 for wide symbols.
+Current activity icons adapt to the space below the forecast, up to 64 px high.
 Full-size history icons are 40×40 pixels with a two-pixel gap.
 The icons shrink on short plots. Live refreshes keep the previous icons
 at their original times until a response arrives for the current cells.
 Human figures use a tighter viewport so they stay legible in paired
 history cells. History omits phone resting and intensity-only icons.
 
-The chart uses Sugar Glass artwork. Above the current activity icon,
-the mini chart shows up to five bars across the three minutes ending at
+The chart uses Sugar Glass artwork. The labeled current activity panel
+sits below the forecast and to the right of the two historical rows.
+The icon and mini chart sit side by side. When there is no forecast space,
+the panel has its own row above the overview. IOB and COB stay in the
+main plot. The mini chart shows up to five bars across the three minutes ending at
 the latest server-validated accelerometer measurement. The server averages
 RMS over each 36-second interval, using the same endpoint as the history.
 The chart uses the historical intensity colors and leaves gaps empty.
 It stays visible for up to one minute after that measurement, independent
-of chart zoom. IOB and COB sit alongside the panel.
+of chart zoom.
 Cycling has its own bike symbol and the connection mark matches the G2
 idle screen. History icons use the chart's time axis. With the detailed
 server response, tooltips list each measured class and its duration.
