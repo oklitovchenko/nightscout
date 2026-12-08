@@ -10,6 +10,9 @@ on:
       image_tag:
         description: ECR tag (leave empty to reuse the running image)
         type: string
+      image_cleanup_plan:
+        description: Reviewed cleanup JSON (leave empty to retain local images)
+        type: string
   push:
     branches: [my-main]
   pull_request:
@@ -111,5 +114,6 @@ jobs:
           ACCESS_CONFIG: ${{ vars.NIGHTSCOUT_ACCESS_OPTIONS_JSON }}
           TARGET_INSTANCE: ${{ vars.NIGHTSCOUT_INSTANCE_ID }}
           IMAGE_TAG: ${{ inputs.image_tag }}
+          IMAGE_CLEANUP_PLAN: ${{ inputs.image_cleanup_plan }}
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
         run: sh .github/scripts/deploy-production.sh
