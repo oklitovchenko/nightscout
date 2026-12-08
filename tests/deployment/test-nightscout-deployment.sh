@@ -58,6 +58,10 @@ case "$name" in
             exit
             ;;
         esac
+        case " $* " in
+          *' --pull=never '*) ;;
+          *) exit 90 ;;
+        esac
         printf '%s\n' "$last" > running-image
         printf '%s\n' "$last" >> started-images
         ;;

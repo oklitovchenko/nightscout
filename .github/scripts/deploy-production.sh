@@ -1,19 +1,6 @@
 #!/bin/sh
 set -eu
 
-cleanup_parameters='{}'
-if [ -n "${IMAGE_CLEANUP_PLAN:-}" ]; then
-  if ! cleanup_parameters=$(printf '%s' "$IMAGE_CLEANUP_PLAN" |
-    jq -ce -f .github/scripts/validate-image-cleanup-plan.jq); then
-    echo 'Provide a valid reviewed image cleanup plan.' >&2
-    exit 1
-  fi
-  if [ -z "$IMAGE_TAG" ]; then
-    echo 'A cleanup plan requires an explicit published image tag.' >&2
-    exit 1
-  fi
-fi
-
 access=$(printf '%s' "${ACCESS_CONFIG:?Set NIGHTSCOUT_ACCESS_OPTIONS_JSON}" |
   jq -ce -f deploy/ec2/validate-nightscout-access.jq)
 
@@ -43,14 +30,6 @@ if [ -n "$IMAGE_TAG" ]; then
     exit 1
   fi
   printf 'Deploying %s (%s)\n' "$IMAGE_TAG" "$IMAGE_DIGEST"
-fi
-
-if [ "$cleanup_parameters" != '{}' ]; then
-  expected_image=$(printf '%s' "$cleanup_parameters" | jq -r '.image[0]')
-  if [ "$expected_image" != "$IMAGE_DIGEST" ]; then
-    echo 'Published image does not match the reviewed cleanup target.' >&2
-    exit 1
-  fi
 fi
 
 if ! settings=$(printf '%s\n%s\n' "$RUNTIME_CONFIG" "$RUNTIME_SECRET" |
@@ -108,14 +87,31 @@ version=$(printf '%s' "$settings" |
     --overwrite --query Version --output text)
 unset settings
 
-parameters=$(jq -cn --arg image "$IMAGE_DIGEST" --arg version "$version" \
-  --argjson cleanup "$cleanup_parameters" '
-  $cleanup + {configVersion: [$version]}
+parameters=$(jq -cn --arg image "$IMAGE_DIGEST" --arg version "$version" '
+  {configVersion: [$version]}
   + (if $image == "" then {} else {image: [$image]} end)')
 command=$(aws ssm send-command --document-name NightscoutDeployApplication \
   --instance-ids "$TARGET_INSTANCE" --parameters "$parameters" \
   --query Command.CommandId --output text)
 echo "SSM command $command"
+
+report_image_retention() {
+  prefix='^Nightscout image retention: '
+  id='sha256:[a-f0-9]{64}'
+  aws ssm get-command-invocation --command-id "$command" \
+    --instance-id "$TARGET_INSTANCE" --query "$1" --output text 2>/dev/null |
+    grep -E \
+      -e "${prefix}verified current image\.$" \
+      -e "${prefix}image $id is used by a container\.$" \
+      -e "${prefix}image $id has ambiguous or shared references\.$" \
+      -e "${prefix}Docker retained image $id\.$" \
+      -e "${prefix}recorded image differs from the current container\.$" \
+      -e "${prefix}the current image is missing locally\.$" \
+      -e "${prefix}cannot verify the updated container\.$" \
+      -e "${prefix}update is active and cleanup is incomplete\.$" \
+      -e "${prefix}cleanup after the failed update was incomplete\.$" ||
+    true
+}
 
 attempt=0
 while [ "$attempt" -lt 170 ]; do
@@ -123,9 +119,23 @@ while [ "$attempt" -lt 170 ]; do
     --instance-id "$TARGET_INSTANCE" --query Status --output text \
     2>/dev/null) || status=Pending
   case "$status" in
-    Success) echo 'Nightscout deployed successfully.'; exit 0 ;;
+    Success)
+      retention_report=$(report_image_retention StandardOutputContent)
+      if ! printf '%s\n' "$retention_report" |
+        grep -Fxq 'Nightscout image retention: verified current image.'; then
+        echo 'SSM succeeded without confirming local image retention.' >&2
+        exit 1
+      fi
+      printf '%s\n' "$retention_report"
+      echo 'Nightscout deployed successfully.'
+      exit 0
+      ;;
     Pending|InProgress|Delayed|Cancelling) sleep 5 ;;
-    *) echo "Nightscout deployment ended with status $status." >&2; exit 1 ;;
+    *)
+      report_image_retention StandardErrorContent >&2
+      echo "Nightscout deployment ended with status $status." >&2
+      exit 1
+      ;;
   esac
   attempt=$((attempt + 1))
 done

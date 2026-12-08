@@ -34,7 +34,8 @@ start_nightscout() (
   if docker container inspect "$container" >/dev/null 2>&1; then
     docker rm -f "$container" >/dev/null || exit 1
   fi
-  docker run -d --restart unless-stopped --network "$docker_network" \
+  docker run -d --pull=never --restart unless-stopped \
+    --network "$docker_network" \
     --log-opt max-size=10m --log-opt max-file=2 --name "$container" \
     --env-file "$directory/nightscout.env" \
     -p "127.0.0.1:$app_port:$app_port" \
