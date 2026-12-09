@@ -355,6 +355,12 @@ eligible sample younger than 60 seconds, or after sharing is disabled,
 `measuredAt` is `null` and `bins` is empty. Authorization and caching
 rules are the same as for `/signal`.
 
+The Nightscout browser can send `browserStatusOnly: true` when
+authorizing its Socket.IO connection and requesting `loadRetro`. The
+browser receives its normal statuses without the raw phone activity or
+location reports. Other sockets keep the default view. Browser activity
+and RMS continue to use the activity endpoints.
+
 ## Server behavior
 
 The server uses original measurement times to correlate motion and GPS.
