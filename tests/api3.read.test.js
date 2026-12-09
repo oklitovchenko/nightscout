@@ -68,6 +68,45 @@ describe('API3 READ', function () {
     res.body.message.should.equal('Missing or bad access token or JWT');
   });
 
+  it('opts out of phone telemetry before limiting devicestatus history',
+    async function () {
+      const since = Date.now() - 60_000;
+      const collection = self.instance.ctx.store
+        .collection(self.env.devicestatus_collection);
+      const tag = 'traffic-devicestatus-' + since;
+      const rows = Array.from({ length: 502 }, (_, index) => ({
+        identifier: tag + '-' + index, isValid: true,
+        date: since + index + 1, srvModified: since + index + 1,
+        device: index % 2 ? 'aaps-location://synthetic' :
+          'aaps-activity://synthetic'
+      }));
+      rows.push({
+        identifier: tag + '-pump', isValid: true,
+        date: since + 503, srvModified: since + 503,
+        device: 'openaps://synthetic', aapsActivity: null, aapsLocation: null
+      });
+      try {
+        await collection.insertMany(rows);
+        const path = self.url + '/history/' + since + '?limit=500';
+        const optIn = path + '&excludePhoneTelemetry=1';
+        await self.instance.get(optIn).expect(401);
+        const legacy = await self.instance.get(path, self.jwt.read).expect(200);
+        legacy.body.result.length.should.equal(500);
+        legacy.body.result.some(row => row.identifier === tag + '-pump')
+          .should.equal(false);
+        const filtered = await self.instance.get(optIn, self.jwt.read)
+          .expect(200);
+        filtered.body.result.map(row => row.identifier).should.eql([
+          tag + '-pump'
+        ]);
+        filtered.header.etag.should.equal('W/"' + (since + 503) + '"');
+      } finally {
+        await collection.deleteMany({
+          identifier: { $in: rows.map(row => row.identifier) }
+        });
+      }
+    });
+
 
   it('should not found not existing collection', async () => {
     let res = await self.instance.get(`/api/v3/NOT_EXIST/NOT_EXIST`, self.jwt.read)

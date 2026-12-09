@@ -361,6 +361,13 @@ browser receives its normal statuses without the raw phone activity or
 location reports. Other sockets keep the default view. Browser activity
 and RMS continue to use the activity endpoints.
 
+AndroidAPS can pass `excludePhoneTelemetry=1` to
+`GET /api/v3/devicestatus/history/<cursor>` for a device status view
+without the separate AAPS motion or location reports. Nightscout applies
+the filter before the page limit. Authorization and the response shape
+are unchanged. Insertions and tombstones in other device streams remain
+visible. Clients reading motion or location use the default history view.
+
 ## Server behavior
 
 The server uses original measurement times to correlate motion and GPS.
