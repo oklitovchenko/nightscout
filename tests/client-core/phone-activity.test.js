@@ -39,8 +39,7 @@ function respondHistory (xhr, kinds) {
       end: edges[index + 1] })) });
 }
 
-function respondSignal (xhr, values) {
-  const edges = xhr.data.edges.split(',').map(Number);
+function signalResponse (edges, values) {
   const bins = values.map((signal, index) => {
     const start = edges[index], end = edges[index + 1];
     const { mean = null, peak = mean, measured = mean === null ? 0 : end - start } =
@@ -48,9 +47,19 @@ function respondSignal (xhr, values) {
     return { start, end, meanRmsMps2: mean, maxRmsMps2: peak,
       measuredMs: measured, missingMs: end - start - measured };
   });
-  xhr.resolve({ schemaVersion: 1, unit: 'm/s²',
+  return { schemaVersion: 1, unit: 'm/s²',
     coverage: values.some(Boolean) ? { from: edges[0], to: edges.at(-1) } : null,
-    bins });
+    bins };
+}
+
+function respondSignal (xhr, values) {
+  xhr.resolve(signalResponse(xhr.data.edges.split(',').map(Number), values));
+}
+
+function respondCurrentSignal (xhr, serverTime, measuredAt, values) {
+  const edges = Array.from({ length: 6 }, (_, i) =>
+    measuredAt - 3 * MINUTE + i * 36000);
+  xhr.resolve({ ...signalResponse(edges, values), serverTime, measuredAt });
 }
 
 const afterLayout = () => new Promise(resolve => setTimeout(resolve, 175));
@@ -251,12 +260,8 @@ describe('phone activity feed', function () {
     feed.setSignalWindow(liveEdges(), true);
     assert.equal(feed.history()[0].kind, 'walk');
     assert.equal(feed.signal()[1].meanRmsMps2, 2);
-    const raw = sent.find(xhr => xhr.data.from !== undefined);
-    const { to } = raw.data;
-    raw.resolve({ ...raw.data, schemaVersion: 1, unit: 'm/s²', slots: [
-      { start: to - 5000, end: to, measuredAt: to - 40, rmsMps2: 1 }
-    ] });
-    respondSignal(sent[sent.length - 1], [null, null, null, null, { mean: 1 }]);
+    respondCurrentSignal(sent.find(xhr => xhr.url.endsWith('/signal/current')),
+      now, now - 40, [null, null, null, null, { mean: 1 }]);
     assert.equal(feed.currentRms().bins[4].meanRmsMps2, 1);
 
     now += MINUTE;
@@ -274,7 +279,9 @@ describe('phone activity feed', function () {
     feed.setCurrentRmsVisible(true);
     feed.sync(credentials);
     sent[0].resolve(observed('walk', now - 40));
-    const raw = sent[1];
+    assert.ok(sent[1].url.endsWith('/signal/current'));
+    sent[1].reject({ status: 404 });
+    const raw = sent[2];
     assert.ok(raw.url.endsWith('/signal'));
     const { from, to } = raw.data;
     assert.deepStrictEqual(raw.data, { from: now - MINUTE, to: now });
@@ -283,7 +290,7 @@ describe('phone activity feed', function () {
       { start: to - 10000, end: to - 5000, measuredAt: to - 5030, rmsMps2: 8 },
       { start: to, end: to + 5000, measuredAt: to + 50, rmsMps2: 9 }
     ] });
-    const summary = sent[2];
+    const summary = sent[3];
     assert.deepStrictEqual(summary.data, {
       edges: Array.from({ length: 6 }, (_, i) =>
         to - 40 - 3 * MINUTE + i * 36000).join(',')
@@ -300,6 +307,7 @@ describe('phone activity feed', function () {
     feed.sync(credentials);
     const next = sent.findLast(xhr => xhr.url.endsWith('/signal'));
     assert.notEqual(next, raw);
+    assert.equal(sent.filter(xhr => xhr.url.endsWith('/signal/current')).length, 1);
     next.resolve({ ...next.data, schemaVersion: 1, unit: 'm/s²', slots: [
       { start: next.data.to - 5000, end: next.data.to,
         measuredAt: next.data.to - 40, rmsMps2: 9 }
@@ -324,7 +332,8 @@ describe('phone activity feed', function () {
     fake.sent[0].resolve({ schemaVersion: 2, status: 'available', serverTime,
       current: { measuredAt: serverTime - 1000, receivedAt: serverTime,
         kind: 'walk' } });
-    const raw = fake.sent[1];
+    fake.sent[1].reject({ status: 405 });
+    const raw = fake.sent[2];
     assert.deepStrictEqual(raw.data,
       { from: serverTime - MINUTE, to: serverTime });
     const last = { start: serverTime - 5000, end: serverTime,
@@ -356,6 +365,7 @@ describe('phone activity feed', function () {
     feed.setCurrentRmsVisible(true);
     feed.sync(credentials);
     sent[0].resolve(unavailable);
+    sent[1].reject({ status: 404 });
     resolveRaw();
     respondSignal(sent.at(-1), [null, null, null, null, { mean: 1 }]);
     assert.equal(feed.currentRms().measuredAt, now - 40);
@@ -365,6 +375,67 @@ describe('phone activity feed', function () {
     const summary = sent.findLast(xhr => xhr.data.edges);
     assert.equal(feed.currentRms().measuredAt, now - 20040);
     respondSignal(summary, [null, null, { mean: 2 }, null, null]);
+    assert.equal(feed.currentRms(), null);
+  });
+
+  it('uses one request for current RMS and clears an authoritative empty reply', () => {
+    const newest = () => sent.findLast(xhr => xhr.url.endsWith('/signal/current'));
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    const initialTime = now;
+    const measuredAt = now - 40000;
+    respondCurrentSignal(newest(), now, measuredAt, [null, null, null, null, { mean: 4 }]);
+    assert.equal(sent.length, 2);
+    assert.equal(feed.currentRms().measuredAt, measuredAt);
+    assert.equal(feed.currentRms().start, measuredAt - 3 * MINUTE);
+    assert.equal(feed.currentRms().bins[4].meanRmsMps2, 4);
+    now += 20000;
+    feed.sync(credentials);
+    respondCurrentSignal(newest(), initialTime, measuredAt,
+      [null, null, null, null, { mean: 4 }]);
+    assert.equal(feed.currentRms(), null);
+    now += 20000;
+    feed.sync(credentials);
+    respondCurrentSignal(newest(), now, now - 100,
+      [null, null, null, null, { mean: 1 }]);
+    assert.equal(feed.currentRms().bins[4].meanRmsMps2, 1);
+    now += 20000;
+    feed.sync(credentials);
+    newest().resolve({ schemaVersion: 1, unit: 'm/s²', serverTime: now,
+      measuredAt: null, bins: [] });
+    assert.equal(feed.currentRms(), null);
+    assert.equal(sent.some(xhr => xhr.url.endsWith('/signal')), false);
+  });
+
+  it('does not restore a current RMS reply after access is revoked', () => {
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    const pending = sent[1];
+    feed.sync(null);
+    assert.equal(pending.aborted, true);
+    respondCurrentSignal(pending, now, now - 100,
+      [null, null, null, null, { mean: 1 }]);
+    assert.equal(feed.currentRms(), null);
+  });
+
+  it('keeps the RMS deadline through malformed or delayed single replies', () => {
+    feed.setCurrentRmsVisible(true);
+    feed.sync(credentials);
+    sent[0].resolve(unavailable);
+    const requestedAt = now;
+    const measuredAt = requestedAt - 1000;
+    now += 10000;
+    respondCurrentSignal(sent[1], requestedAt, measuredAt,
+      [null, null, null, null, { mean: 1 }]);
+    assert.equal(feed.currentRms().expires, requestedAt + MINUTE - 1000);
+    const retained = feed.currentRms();
+    now += 10000;
+    feed.sync(credentials);
+    respondCurrentSignal(sent[2], now, now - 100, Array(5).fill(null));
+    assert.strictEqual(feed.currentRms(), retained);
+    now = retained.expires;
     assert.equal(feed.currentRms(), null);
   });
 

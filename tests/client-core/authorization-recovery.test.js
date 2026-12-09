@@ -85,6 +85,8 @@ describe('browser authorization recovery', function () {
     assert.equal(client.socket.sent[0].data.token, fresh.token);
     assert.equal(client.alarmSocket.sent[0].data.jwtToken, fresh.token);
     assert.equal(client.socket.sent[0].data.history, 24);
+    assert.equal(client.socket.sent[0].data.browserStatusOnly, true);
+    assert.equal(client.alarmSocket.sent[0].data.browserStatusOnly, undefined);
     reply(client.socket, { read: true });
     reply(client.alarmSocket, { success: true, read: true });
     assert.equal(loaded, 1);
