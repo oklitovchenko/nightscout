@@ -81,6 +81,26 @@ function fixture (authDefaultRoles = 'denied') {
 }
 
 describe('Phone activity read API', function () {
+  it('protects the current signal using the existing read permission',
+    async function () {
+      const { app, bearer, ctx, entriesToken } = fixture();
+      const path = BASE + '/signal/current';
+      const expected = { schemaVersion: 1, unit: 'm/s²', serverTime: TO,
+        measuredAt: null, bins: [] };
+      ctx.phoneActivity.currentSignal = async signal => {
+        assert.equal(signal.aborted, false);
+        return expected;
+      };
+      assert.equal((await request(app, path)).status, 401);
+      assert.equal((await request(app, path + '?token=' + entriesToken))
+        .status, 401);
+      const response = await request(app, path,
+        { authorization: 'Bearer ' + bearer });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers['cache-control'], 'private, no-store');
+      assert.deepEqual(JSON.parse(response.body), expected);
+    });
+
   it('protects both signal modes and validates exclusive bounded ranges',
     async function () {
       const { app, bearer, calls, ctx, entriesToken } = fixture();

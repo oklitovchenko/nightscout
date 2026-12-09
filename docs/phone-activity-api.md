@@ -344,6 +344,17 @@ rotates or vibrates. It can coexist with walking or vehicle classifications
 at the same time. The endpoint contains no raw sensor samples, GPS values
 or device identifiers. It does not change the activity classifier.
 
+### Current signal
+
+`GET /api/v1/phone-activity/signal/current` returns the latest valid RMS
+anchor and its five 36-second bins in one read. The response contains
+`schemaVersion: 1`, `unit: "m/s²"`, `serverTime`, `measuredAt`, and
+`bins`. Each bin follows the same format as the `edges` response above.
+The last bin ends at the original accelerometer `measuredAt`. With no
+eligible sample younger than 60 seconds, or after sharing is disabled,
+`measuredAt` is `null` and `bins` is empty. Authorization and caching
+rules are the same as for `/signal`.
+
 ## Server behavior
 
 The server uses original measurement times to correlate motion and GPS.

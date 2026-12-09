@@ -124,6 +124,44 @@ function fixture(rows, now) {
 }
 
 describe('Phone activity from devicestatus', () => {
+  it('serves a single current RMS observation and its five history bins',
+    async () => {
+      const report = activity(START, { rms: [0, 0, 0, 0], nativeKind: 'walk' });
+      const { api, state } = fixture([report], START + 23000);
+      const initial = await api.currentSignal();
+      const measuredAt = START + 19960;
+      assert.equal(initial.serverTime, state.now);
+      assert.equal(initial.measuredAt, measuredAt);
+      const edges = Array.from({ length: 6 },
+        (_, index) => measuredAt - (5 - index) * 36000);
+      assert.deepEqual(initial.bins, (await api.signal(edges, true)).bins);
+      assert.equal(initial.bins.at(-1).meanRmsMps2, 0);
+      assert.equal(initial.bins.at(-1).measuredMs, 19960);
+      const modified = structuredClone(report);
+      modified._id += ':conflict';
+      modified.aapsActivity.slots.at(-1).accelerometer.features
+        .centeredRmsMps2 = 2;
+      state.rows.push(modified);
+      state.now += 5000;
+      assert.equal((await api.currentSignal()).measuredAt, START + 14960);
+      state.now = START + 74960;
+      assert.deepEqual(await api.currentSignal(), {
+        schemaVersion: 1, unit: 'm/s²', serverTime: state.now,
+        measuredAt: null, bins: []
+      });
+    });
+
+  it('clears current RMS when sharing is disabled across a history page',
+    async () => {
+      const pageWidth = 3 * 3600000;
+      const page = START - START % pageWidth;
+      const { api, state } = fixture([activity(page - 40000)], page + 1000);
+      assert.equal((await api.currentSignal()).measuredAt, page - 20040);
+      state.rows.push(activity(page - 20000, { status: 'disabled' }));
+      state.now = page + 6000;
+      assert.deepEqual((await api.currentSignal()).bins, []);
+    });
+
   it('serves the same measured RMS over HTTP during walking and transport',
     async () => {
       for (const kind of ['walk', 'vehicle']) {
