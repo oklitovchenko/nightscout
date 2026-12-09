@@ -1,6 +1,12 @@
 'use strict';
 
 var CACHE = '<%= locals.cachebuster %>';
+const CLIENT_VERSION = '<%= locals.clientVersion %>';
+const VERSIONED_ASSETS = CLIENT_VERSION ? [
+    '/css/main.css',
+    '/bundle/js/bundle.app.js',
+    '/js/client.js'
+].map(path => path + '?v=' + CLIENT_VERSION) : [];
 
 const CACHE_LIST = [
     '/images/launch.png',
@@ -26,13 +32,15 @@ const CACHE_LIST = [
     '/css/ui-darkness/images/ui-icons_cccccc_256x240.png',
     '/css/ui-darkness/images/ui-bg_inset-soft_25_000000_1x100.png',
     '/css/ui-darkness/images/ui-bg_gloss-wave_25_333333_500x100.png',
-    '/css/main.css',
-    '/bundle/js/bundle.app.js',
     '/bundle/js/bundle.clock.js',
     '/socket.io/socket.io.js',
-    '/js/client.js',
-    '/images/logo2.png'
+    '/images/logo2.png',
+    ...VERSIONED_ASSETS
 ];
+
+function cacheable (response) {
+  return response.ok && response.status !== 206;
+}
 
 function returnRangeRequest(request) {
   return caches
@@ -42,40 +50,29 @@ function returnRangeRequest(request) {
     })
     .then((res) => {
       if (!res) {
-        return fetch(request)
-          .then(res => {
-            const clonedRes = res.clone();
-            return caches
-              .open(CACHE)
-              .then(cache => cache.put(request, clonedRes))
-              .then(() => res);
-          })
-          .then(res => {
-            return res.arrayBuffer();
-          });
+        return fetch(request);
       }
-      return res.arrayBuffer();
-    })
-    .then((arrayBuffer) => {
       const bytes = /^bytes=(\d+)-(\d+)?$/g.exec(
         request.headers.get('range')
       );
       if (bytes) {
-        const start = Number(bytes[1]);
-        const end = Number(bytes[2]) || arrayBuffer.byteLength - 1;
-        return new Response(arrayBuffer.slice(start, end + 1), {
-          status: 206,
-          statusText: 'Partial Content',
-          headers: [
-            ['Content-Range', `bytes ${start}-${end}/${arrayBuffer.byteLength}`]
-          ]
+        return res.arrayBuffer().then(arrayBuffer => {
+          const start = Number(bytes[1]);
+          const end = Number(bytes[2]) || arrayBuffer.byteLength - 1;
+          return new Response(arrayBuffer.slice(start, end + 1), {
+            status: 206,
+            statusText: 'Partial Content',
+            headers: [
+              ['Content-Range', `bytes ${start}-${end}/${arrayBuffer.byteLength}`]
+            ]
+          });
         });
       } else {
-        return new Response(null, {
+        return res.arrayBuffer().then(arrayBuffer => new Response(null, {
           status: 416,
           statusText: 'Range Not Satisfiable',
           headers: [['Content-Range', `*/${arrayBuffer.byteLength}`]]
-        });
+        }));
       }
     });
 }
@@ -86,14 +83,14 @@ function precache() {
   return caches.open(CACHE)
     .then((cache) => {
     // if any cache requests fail, don't interrupt other requests in progress
-    return Promise.allSettled(
+    return Promise.all(
       CACHE_LIST.map((url) => {
-        // `no-store` in case of partial content responses and
-        // because we're making our own cache
-        let request = new Request(url, { cache: 'no-store' });
+        // The page already requested these exact versioned URLs.
+        const request = new Request(url, {
+          cache: VERSIONED_ASSETS.includes(url) ? 'default' : 'no-store'
+        });
         return fetch(request).then((response) => {
-          // console.log('Caching response', url, response);
-          cache.put(url, response);
+          if (cacheable(response)) return cache.put(request, response);
         }).catch((err) => {
           console.log('Could not precache asset', url, err);
         });
@@ -113,9 +110,10 @@ function fromCache(request) {
         return matching;
       }
 
-      return fetch(request).then((response) => {
-        // console.log('Response from network is:', response);
-        cache.put(request, response.clone());
+      return fetch(request).then(async (response) => {
+        if (cacheable(response)) {
+          await cache.put(request, response.clone()).catch(() => {});
+        }
         return response;
       }).catch((error) => {
         // This catch() will handle exceptions thrown from the fetch() operation.
@@ -137,20 +135,14 @@ self.addEventListener('install', (evt) => {
 });
 
 function inCache(request) {
-  let found = false;
-  CACHE_LIST.forEach((e) => {
-    if (request.url.endsWith(e)) {
-      found = true;
-    }
-  });
-  return found;
+  const url = new URL(request.url);
+  return url.origin === self.location.origin &&
+    CACHE_LIST.includes(url.pathname + url.search);
 }
 
 self.addEventListener('fetch', (evt) => {
-  if (!evt.request.url.startsWith(self.location.origin) || CACHE === 'developmentMode' || !inCache(evt.request) || evt.request.method !== 'GET') {
-    //console.log('Skipping cache for ',  evt.request.url);
-    return void evt.respondWith(fetch(evt.request));
-  }
+  if (CACHE === 'developmentMode' || evt.request.method !== 'GET' ||
+      !inCache(evt.request)) return;
   if (evt.request.headers.get('range')) {
     evt.respondWith(returnRangeRequest(evt.request));
   } else {

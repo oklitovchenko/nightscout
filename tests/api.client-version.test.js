@@ -70,6 +70,16 @@ describe('client build identity', function () {
     assert.deepEqual(response.body, { version: null });
   });
 
+  it('changes the asset version when only the browser loader changes', () => {
+    fs.writeFileSync(bundle, 'synthetic-bundle');
+    const loader = path.join(directory, 'client.js');
+    fs.writeFileSync(loader, 'synthetic-loader-a');
+    const first = express(); register(first, bundle, null, null, loader);
+    fs.writeFileSync(loader, 'synthetic-loader-b');
+    const second = express(); register(second, bundle, null, null, loader);
+    assert.notEqual(first.locals.clientVersion, second.locals.clientVersion);
+  });
+
   it('returns unavailable when a required stylesheet is missing', async () => {
     fs.writeFileSync(bundle, 'synthetic-bundle');
     const server = express();
