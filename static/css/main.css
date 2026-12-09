@@ -297,6 +297,10 @@ a, a:visited, a:link {
   color: #bdbdbd;
 }
 
+.pill.upbat .battery-stale {
+  text-decoration: line-through;
+}
+
 #chartContainer {
   left: 0;
   right: 0;

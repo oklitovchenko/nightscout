@@ -58,9 +58,8 @@
     ],
     "upbat": [
       {
-        "hide": true,
-        "info": null,
-        "value": "?%"
+        "label": "AAPS",
+        "value": "—"
       }
     ],
     "delta": [

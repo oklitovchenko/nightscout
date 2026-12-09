@@ -20,6 +20,7 @@
     "Waiting for accelerometer measurements": "Очікуємо виміри акселерометра",
     "RMS over the last 3 minutes": "RMS за останні 3 хвилини",
     "Current activity": "Поточна активність",
+    "Last AAPS battery report": "Останній звіт AAPS про заряд",
     "Mean RMS": "Середнє RMS",
     "Peak RMS": "Пік RMS",
     "Signal coverage": "Покриття вимірами",
